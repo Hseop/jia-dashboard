@@ -1,0 +1,108 @@
+import importlib
+import os
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import app
+import portfolio
+from lab import LabError
+
+
+class PortfolioIntegrationTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.old_home = os.environ.get("JIA_LAB_HOME")
+        os.environ["JIA_LAB_HOME"] = self.temp.name
+        importlib.reload(app)
+        self.secrets = {}
+
+        def fake_keychain(action, profile, field, value=None):
+            key = (profile, field)
+            if action == "set": self.secrets[key] = value
+            if action == "delete": self.secrets.pop(key, None)
+            return self.secrets.get(key, "")
+
+        self.patcher = patch.object(app, "keychain", fake_keychain)
+        self.patcher.start()
+
+    def tearDown(self):
+        self.patcher.stop()
+        if self.old_home is None: os.environ.pop("JIA_LAB_HOME", None)
+        else: os.environ["JIA_LAB_HOME"] = self.old_home
+        importlib.reload(app)
+        self.temp.cleanup()
+
+    def manual(self, label, account):
+        return app.add_profile({"label": label, "owner_label": label, "relation": "family", "broker": "samsung", "environment": "real", "account": account})["id"]
+
+    def test_manual_holdings_are_account_scoped_and_survive_restart(self):
+        first, second = self.manual("one", "1111"), self.manual("two", "2222")
+        at = "2026-01-01T12:00:00+09:00"
+        for profile, quantity in ((first, "2"), (second, "3")):
+            app.save_manual_holding({"profile_id": profile, "symbol": "AAPL", "currency": "USD", "quantity": quantity, "average_price": "100", "as_of": at})
+            for currency in ("KRW", "USD"):
+                app.save_manual_cash({"profile_id": profile, "currency": currency, "amount": "0", "as_of": at})
+            app.confirm_manual_account({"profile_id": profile})
+        app.save_manual_holding({"profile_id": first, "symbol": "AAPL", "currency": "USD", "quantity": "4", "average_price": "110", "as_of": at})
+        self.assertEqual(len(app.all_manual_holdings()["holdings"]), 2)
+        self.assertNotIn(first, app.all_manual_holdings()["confirmed"])
+        with self.assertRaisesRegex(LabError, "혼합"):
+            app.add_trade({"profile_id": first, "trade_date": "2026-01-01", "symbol": "AAPL", "side": "BUY", "currency": "USD", "quantity": "1", "price": "100", "fee": "0"})
+        importlib.reload(app)
+        self.assertEqual(len(app.all_manual_holdings()["holdings"]), 2)
+        self.assertIn(second, app.all_manual_holdings()["confirmed"])
+
+    def test_toss_cash_is_separate_from_buying_power_and_failure_excludes_stale(self):
+        profile = app.add_profile({"label": "test toss", "broker": "toss", "relation": "self", "environment": "real", "account": "1", "key": "fake-key", "secret": "fake-secret"})["id"]
+        at = "2026-01-01T12:00:00+09:00"
+        for currency, value in (("KRW", "50"), ("USD", "5")):
+            app.save_manual_cash({"profile_id": profile, "currency": currency, "amount": value, "as_of": at})
+
+        def fake_toss(_, __, check, ___, ____):
+            if check == "holdings":
+                data = {"result": {"items": [{"currency": "KRW", "symbol": "005930", "quantity": "2", "marketValue": {"amount": "200"}, "profitLoss": {"amount": "20"}}], "marketValue": {"amount": {"krw": "200", "usd": "0"}}}}
+            elif check == "cash": data = {"KRW": {"result": {"currency": "KRW", "cashBuyingPower": "999"}}, "USD": {"result": {"currency": "USD", "cashBuyingPower": "888"}}}
+            else: raise LabError("reference FX unavailable")
+            return [data], None, None
+
+        with patch.object(app, "_toss", fake_toss):
+            result = app.portfolio_data()
+        snap = result["accounts"][0]
+        self.assertEqual(snap["cash"]["KRW"]["amount"], "50")
+        self.assertEqual(snap["buying_power"]["KRW"]["amount"], "999")
+        self.assertEqual(snap["securities"]["KRW"]["observed"], "200")
+        self.assertEqual(result["totals"]["unrealized_pl"]["KRW"], "20")
+        with patch.object(app, "_toss", side_effect=LabError("private broker error")):
+            failed = app.portfolio_data()
+        self.assertTrue(failed["accounts"][0]["stale"])
+        self.assertIsNone(failed["totals"]["equity_krw"])
+        self.assertNotIn("private broker error", str(failed))
+
+    def test_profile_update_and_delete_remove_local_data_and_keychain(self):
+        profile = self.manual("before", "1111")
+        app.update_profile({"id": profile, "label": "after", "owner_label": "after", "relation": "family", "authorized": True})
+        self.assertEqual(app.all_profiles()[0]["label"], "after")
+        app.save_manual_cash({"profile_id": profile, "currency": "KRW", "amount": "1", "as_of": "2026-01-01T12:00:00+09:00"})
+        with self.assertRaisesRegex(LabError, "새 계좌"):
+            app.update_profile({"id": profile, "label": "after", "owner_label": "after", "relation": "family", "account": "3333"})
+        with self.assertRaisesRegex(LabError, "일치하지"):
+            app.delete_profile({"id": profile, "confirm_label": "wrong"})
+        app.delete_profile({"id": profile, "confirm_label": "after"})
+        self.assertFalse(app.all_profiles())
+        self.assertFalse(self.secrets)
+
+    def test_manual_quote_updates_each_account_without_merging_positions(self):
+        first, second = self.manual("one", "1111"), self.manual("two", "2222")
+        rows = [{"profile_id": profile, "symbol": "AAPL", "currency": "USD", "source": "manual", "quantity": quantity, "market_value": None}
+                for profile, quantity in ((first, "2"), (second, "3"))]
+        broker = {"id": "quote", "broker": "toss", "mode": "api", "authorized": True}
+        quote = (200, {}, {"result": [{"symbol": "AAPL", "currency": "USD", "lastPrice": "120", "timestamp": "2026-01-01T12:00:00Z"}]})
+        with patch.object(portfolio, "token_for", return_value={"access_token": "fake"}), patch.object(portfolio, "request", return_value=quote):
+            warning = portfolio.add_manual_quotes(rows, [broker], {"quote": {"key": "fake", "secret": "fake"}})
+        self.assertIsNone(warning)
+        self.assertEqual([row["market_value"] for row in rows], ["240", "360"])
+        self.assertTrue(all(row["market_value_source"] == "calculated" for row in rows))
+
+
+if __name__ == "__main__": unittest.main()

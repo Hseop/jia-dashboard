@@ -2,6 +2,7 @@ const form=document.getElementById('profileForm');
 const status=(id,message,error=false)=>{const el=document.getElementById(id);el.textContent=message;el.classList.toggle('error',error)};
 async function api(path,data){const response=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),cache:'no-store'});const value=await response.json();if(!response.ok)throw Error(value.error||'요청 실패');return value}
 let profileNames={};
+let profileRows={};
 let portfolioCache=null;
 const shown=value=>value===null||value===undefined||value===''?'—':String(value);
 const addCells=(body,values)=>{const tr=document.createElement('tr');for(const value of values){const td=document.createElement('td');td.textContent=shown(value);tr.append(td)}body.append(tr)};
@@ -12,22 +13,33 @@ async function refresh(){
   const manual=document.getElementById('manualProfiles');
   const cash=document.getElementById('manualCashProfiles');
   const comparison=document.getElementById('comparisonProfiles');
+  const edit=document.getElementById('editProfiles');
+  const holding=document.getElementById('holdingProfiles');
   const list=document.getElementById('accountList');
-  for(const element of [select,manual,cash,comparison,list])element.replaceChildren();
-  profileNames={};
+  const previousEdit=edit.value;
+  for(const element of [select,manual,cash,comparison,edit,holding,list])element.replaceChildren();
+  profileNames={};profileRows={};
   for(const p of data.profiles){
     const brokerName=p.broker==='toss'?'토스증권':p.broker==='kis'?'한국투자증권':'삼성증권';
     profileNames[p.id]=p.label;
+    profileRows[p.id]=p;
     const display=`${p.label} · ${brokerName} · ${p.owner_label||(p.relation==='family'?'가족':'본인')}`;
-    for(const target of [select,comparison,...(p.mode==='manual'?[manual,cash]:[])]){
+    for(const target of [select,comparison,edit,...(p.mode==='manual'?[manual,holding,cash]:[]),...(p.mode==='api'&&p.broker==='toss'?[cash]:[])]){
       const option=document.createElement('option');option.value=p.id;option.textContent=display;target.append(option);
     }
-    addCells(list,[p.label,brokerName+(p.account_type?` ${p.account_type}`:''),p.owner_label||(p.relation==='family'?'가족':'본인'),p.account_masked,p.connection_state+(p.last_checked_at?` · ${p.last_checked_at}`:'')]);
+    const row=document.createElement('tr');for(const value of [p.label,brokerName+(p.account_type?` ${p.account_type}`:''),p.owner_label||(p.relation==='family'?'가족':'본인'),p.account_masked,p.connection_state+(p.last_checked_at?` · ${p.last_checked_at}`:'')]){const cell=document.createElement('td');cell.textContent=shown(value);row.append(cell)}
+    const action=document.createElement('td');const button=document.createElement('button');button.type='button';button.className='secondary';button.textContent=p.mode==='manual'?'편집':'연결 검사';button.addEventListener('click',()=>{if(p.mode==='manual'){edit.value=p.id;fillEdit();edit.scrollIntoView({behavior:'smooth'})}else{select.value=p.id;document.getElementById('check').value='auth';document.getElementById('live').click()}});action.append(button);row.append(action);list.append(row);
   }
   if(!data.profiles.length){const option=document.createElement('option');option.textContent='저장된 프로필이 없습니다';select.append(option)}
   if(!manual.options.length){const option=document.createElement('option');option.textContent='수동 계좌를 먼저 등록하세요';manual.append(option)}
+  edit.value=previousEdit&&profileRows[previousEdit]?previousEdit:edit.options[0]?.value||'';fillEdit();
   await loadTrades();
+  await loadHoldings();
 }
+function fillEdit(){const p=profileRows[document.getElementById('editProfiles').value];const f=document.getElementById('editProfileForm');if(!p)return;f.elements.label.value=p.label;f.elements.owner_label.value=p.owner_label||'';f.elements.relation.value=p.relation;f.elements.authorized.checked=!!p.authorized;for(const key of ['account','key','secret'])f.elements[key].value=''}
+document.getElementById('editProfiles').addEventListener('change',fillEdit);
+document.getElementById('editProfileForm').addEventListener('submit',async event=>{event.preventDefault();const f=event.target;const data=Object.fromEntries(new FormData(f));data.authorized=f.elements.authorized.checked;try{await api('/api/profiles/update',data);status('editStatus','이 Mac에 수정 내용을 저장했습니다.');await refresh()}catch(error){status('editStatus',error.message,true)}});
+document.getElementById('deleteProfile').addEventListener('click',async()=>{const id=document.getElementById('editProfiles').value;const p=profileRows[id];if(!p)return;const confirmation=prompt(`계좌와 로컬 데이터를 삭제합니다. 확인하려면 프로필 이름을 입력하세요: ${p.label}`);if(confirmation===null)return;try{await api('/api/profiles/delete',{id,confirm_label:confirmation});status('editStatus','계좌를 삭제했습니다.');await refresh()}catch(error){status('editStatus',error.message,true)}});
 function updateLabels(){const broker=form.elements.broker.value;const manual=broker==='samsung'||broker==='toss_ria';document.getElementById('accountLabel').textContent=manual?'계좌번호 (명의자가 직접 입력)':broker==='kis'?'한국투자증권 계좌번호 (8자리-2자리)':'토스증권 accountSeq (모르면 비워두세요)';document.getElementById('credentialGroup').hidden=manual;document.getElementById('environmentGroup').hidden=manual;form.elements.account.required=manual;form.elements.owner_label.required=form.elements.relation.value==='family';form.elements.environment.disabled=broker!=='kis';if(broker!=='kis')form.elements.environment.value='real';if(manual){form.elements.key.value='';form.elements.secret.value=''}}
 form.elements.broker.addEventListener('change',updateLabels);updateLabels();
 form.elements.relation.addEventListener('change',updateLabels);
@@ -38,9 +50,12 @@ document.getElementById('mock').addEventListener('click',async()=>{try{show(awai
 refresh();
 document.getElementById('loadTossAccounts').addEventListener('click',async()=>{const id=document.getElementById('profiles').value;status('tossAccountStatus','계좌 목록 조회 중…');const box=document.getElementById('tossAccounts');box.replaceChildren();try{const result=await api('/api/toss-accounts',{id});status('tossAccountStatus',`API에서 ${result.accounts.length}개 계좌를 반환했습니다.`);for(const account of result.accounts){const row=document.createElement('p');row.textContent=`${account.accountNoMasked} · ${account.accountType} · accountSeq ${account.accountSeq} `;const button=document.createElement('button');button.type='button';button.className='secondary';button.textContent='이 계좌 선택';button.addEventListener('click',async()=>{try{await api('/api/toss-select',{id,accountSeq:account.accountSeq});status('tossAccountStatus','선택한 계좌를 이 Mac의 Keychain에 저장했습니다.')}catch(error){status('tossAccountStatus',error.message,true)}});row.append(button);box.append(row)}}catch(error){status('tossAccountStatus',error.message,true)}});
 async function loadTrades(){const response=await fetch('/api/manual-trades',{cache:'no-store'});const data=await response.json();const body=document.getElementById('tradeList');body.replaceChildren();for(const trade of data.trades){const tr=document.createElement('tr');for(const value of [profileNames[trade.profile_id]||'수동 계좌',trade.trade_date,trade.symbol,trade.side==='BUY'?'매수':'매도',trade.quantity,trade.price,trade.currency]){const td=document.createElement('td');td.textContent=value;tr.append(td)}const td=document.createElement('td');const button=document.createElement('button');button.type='button';button.className='secondary';button.textContent='삭제';button.addEventListener('click',async()=>{if(!confirm('이 수동 매매내역을 삭제할까요?'))return;try{await api('/api/manual-trades/delete',{id:trade.id});status('tradeStatus','삭제했습니다.');await loadTrades()}catch(error){status('tradeStatus',error.message,true)}});td.append(button);tr.append(td);body.append(tr)}}
+async function loadHoldings(){const response=await fetch('/api/manual-holdings',{cache:'no-store'});const data=await response.json();const body=document.getElementById('holdingList');body.replaceChildren();for(const row of data.holdings){const tr=document.createElement('tr');for(const value of [profileNames[row.profile_id]||'수동 계좌',row.symbol,row.currency,row.quantity,row.average_price,row.as_of]){const td=document.createElement('td');td.textContent=shown(value);tr.append(td)}const cell=document.createElement('td');for(const [label,handler] of [['수정',()=>{const f=document.getElementById('holdingForm');for(const key of ['profile_id','symbol','currency','quantity','average_price'])f.elements[key].value=row[key];f.elements.as_of.value=localNow();f.elements.as_of.dataset.touched='1';f.scrollIntoView({behavior:'smooth'})}],['삭제',async()=>{if(!confirm('이 보유종목을 삭제할까요?'))return;try{await api('/api/manual-holdings/delete',{profile_id:row.profile_id,symbol:row.symbol,currency:row.currency});status('holdingStatus','삭제했습니다. 계좌 입력 완료 상태가 해제되었습니다.');await loadHoldings()}catch(error){status('holdingStatus',error.message,true)}}]]){const button=document.createElement('button');button.type='button';button.className='secondary';button.textContent=label;button.addEventListener('click',handler);cell.append(button)}tr.append(cell);body.append(tr)}const id=document.getElementById('holdingProfiles').value;if(id&&data.confirmed[id])status('holdingStatus',`입력 완료 · ${data.confirmed[id]}`)}
+document.getElementById('holdingForm').addEventListener('submit',async event=>{event.preventDefault();const f=event.target;if(!f.elements.as_of.dataset.touched)f.elements.as_of.value=localNow();try{await api('/api/manual-holdings',Object.fromEntries(new FormData(f)));status('holdingStatus','보유종목을 저장했습니다. 계좌 입력 완료 상태가 해제되었습니다.');await loadHoldings()}catch(error){status('holdingStatus',error.message,true)}});
+document.getElementById('confirmManual').addEventListener('click',async()=>{try{await api('/api/manual-confirm',{profile_id:document.getElementById('holdingProfiles').value});status('holdingStatus','이 계좌의 입력 완료 상태를 저장했습니다.');await loadHoldings()}catch(error){status('holdingStatus',error.message,true)}});
 const tradeForm=document.getElementById('tradeForm');tradeForm.addEventListener('submit',async event=>{event.preventDefault();status('tradeStatus','저장 중…');try{await api('/api/manual-trades',Object.fromEntries(new FormData(tradeForm)));status('tradeStatus','매매내역을 이 Mac에 저장했습니다.');tradeForm.elements.quantity.value='';tradeForm.elements.price.value='';await loadTrades()}catch(error){status('tradeStatus',error.message,true)}});
 const localNow=()=>{const now=new Date();return new Date(now.getTime()-now.getTimezoneOffset()*60000).toISOString().slice(0,16)};
-for(const id of ['cashForm','comparisonForm']){
+for(const id of ['cashForm','holdingForm','comparisonForm']){
   const input=document.getElementById(id).elements.as_of;
   input.value=localNow();input.addEventListener('input',()=>{input.dataset.touched='1'});
 }
@@ -57,6 +72,7 @@ document.getElementById('comparisonForm').addEventListener('submit',async event=
 
 function renderPortfolio(data){
   const selected=document.getElementById('portfolioFilter').value;
+  const displayedTotals=selected?(data.groups.find(group=>group.level==='account'&&group.key===selected)?.totals||null):data.totals;
   const accounts=data.accounts.filter(account=>!selected||account.profile_id===selected);
   const accountBody=document.getElementById('portfolioAccounts');accountBody.replaceChildren();
   for(const account of accounts){
@@ -64,26 +80,28 @@ function renderPortfolio(data){
       const result=account.securities[currency];
       return `${currency}: ${shown(result.observed)} / 증권사 ${shown(result.broker_reported)} (${result.status==='match'?'일치':result.status==='mismatch'?'불일치':'미검증'})`;
     }).join(' · ');
-    const cash=['KRW','USD'].map(currency=>`${currency} ${shown(account.cash[currency]?.amount)}`).join(' · ');
+    const cash=['KRW','USD'].map(currency=>{const item=account.cash[currency]||{};return `${currency} ${shown(item.amount)} (${item.status==='entered'?'수동 입력':item.status==='reported'?'API 조회':'미확인'} · ${shown(item.as_of)})`}).join(' · ');
     const equityCheck=['KRW','USD'].map(currency=>{const check=account.account_reconciliation?.[currency];const basis=check?.basis?' · 정산 기준':'';return `${currency}: ${shown(check?.observed)} / 증권사 ${shown(check?.broker_reported)} (${check?.status==='match'?'일치':check?.status==='mismatch'?'불일치':'미검증'}${basis})`}).join(' · ');
     const appChecks=(account.app_checks||[]).map(check=>`${check.metric==='securities'?'종목':'계좌 총액'} ${check.currency}: ${check.status==='match'?'일치':check.status==='mismatch'?'불일치':check.status==='time_gap'?'시각 차이':check.status==='unavailable'?'비교 불가':'지난 결과'}`).join(' · ');
-    addCells(accountBody,[profileNames[account.profile_id]||'계좌',account.stale?'지난 결과':account.source==='manual'?'수동·미검증':'실제 API 응답 · 부분 검증',account.as_of,reconcile,cash,equityCheck,appChecks||'대조 전',account.missing.join(', ')]);
+    addCells(accountBody,[profileNames[account.profile_id]||'계좌',account.stale?'지난 결과':account.status==='calculated'?'산출액 · 앱 대조 전':account.source==='manual'?'수동 · 미확인':'API · 부분 확인',account.as_of,reconcile,cash,equityCheck,appChecks||'대조 전',account.missing.join(', ')]);
   }
   const groups=document.getElementById('portfolioGroups');groups.replaceChildren();
   for(const group of data.groups||[]){
     if(selected&&!group.profile_ids.includes(selected))continue;
-    if(group.level==='account')continue;
-    const label=group.level==='owner'?'명의자':'증권사';
-    const key=group.level==='broker'?({toss:'토스증권',kis:'한국투자증권',samsung:'삼성증권'}[group.key]||group.key):group.key;
+    if(selected?group.level!=='account':group.level==='account')continue;
+    const label=group.level==='account'?'계좌':group.level==='owner'?'명의자':'증권사';
+    const key=group.level==='account'?profileNames[group.key]||'계좌':group.level==='broker'?({toss:'토스증권',kis:'한국투자증권',samsung:'삼성증권'}[group.key]||group.key):group.key;
     const total=group.totals;
-    addCells(groups,[label,key,total.securities.KRW,total.securities.USD,total.cash.KRW,total.cash.USD,total.equity_krw,total.status==='complete'?'완료':'부분 조회']);
+    addCells(groups,[label,key,total.securities.KRW,total.securities.USD,total.cash.KRW,total.cash.USD,total.equity_krw,total.status==='calculated'?'산출액':'부분 조회']);
   }
   const body=document.getElementById('positionList');body.replaceChildren();
   for(const row of data.positions.filter(row=>!selected||row.profile_id===selected)){
-    addCells(body,[profileNames[row.profile_id]||'계좌',row.stale?'지난 결과':row.source==='api'?'API':'수동',row.symbol+(row.name?` · ${row.name}`:''),row.quantity,row.average_price,row.last_price,row.market_value,row.unrealized_pl,row.currency]);
+    const denominator=Number(displayedTotals?.securities[row.currency]);const value=Number(row.market_value);const weight=!row.stale&&Number.isFinite(denominator)&&denominator>0&&Number.isFinite(value)?`${(value/denominator*100).toFixed(2)}%`:'—';
+    addCells(body,[profileNames[row.profile_id]||'계좌',row.stale?'지난 결과':row.source==='api'?'API 자동 조회':'수동 입력',row.symbol+(row.name?` · ${row.name}`:''),row.quantity,row.average_price,`${shown(row.last_price)} · ${row.source==='api'?'API 잔고':row.quote_source||'미확인'}`,row.market_value,row.unrealized_pl,weight,row.currency,row.source==='manual'?`${shown(row.input_as_of)} / 시세 ${shown(row.quote_as_of||row.quote_received_at)}`:shown(row.as_of)]);
   }
-  const totals=data.totals;
-  document.getElementById('portfolioTotals').textContent=`${totals.status==='complete'?'전체 순자산 검증 완료':'부분 조회 · 전체 순자산 미확인'} · 조회된 종목 평가액 KRW ${shown(totals.securities.KRW)} / USD ${shown(totals.securities.USD)} · 확인된 현금 KRW ${shown(totals.cash.KRW)} / USD ${shown(totals.cash.USD)} · 전체 순자산 KRW ${shown(totals.equity_krw)} · 참고 환율 ${shown(totals.fx_rate)} USD/KRW`;
+  const totals=displayedTotals;
+  if(!totals){document.getElementById('portfolioTotals').textContent='계좌 결과가 없습니다.';return}
+  document.getElementById('portfolioTotals').textContent=`${totals.status==='calculated'?'전체 순자산 산출액 · 앱 대조 전':'부분 조회 · 전체 순자산 미확인'} · 주식 평가액 KRW ${shown(totals.securities.KRW)} / USD ${shown(totals.securities.USD)} · 현금 KRW ${shown(totals.cash.KRW)} / USD ${shown(totals.cash.USD)} · 평가손익 KRW ${shown(totals.unrealized_pl.KRW)} / USD ${shown(totals.unrealized_pl.USD)} · 전체 순자산 KRW ${shown(totals.equity_krw)} · 환율 ${shown(totals.fx_rate)} USD/KRW (${data.fx?.source||'미확인'})`;
   status('portfolioStatus',data.errors.length?`일부 조회 미완료: ${data.errors.map(x=>(profileNames[x.profile_id]||'시세')+' '+x.message).join('; ')}`:`조회 완료 · ${data.as_of}`);
 }
 document.getElementById('portfolioFilter').addEventListener('change',()=>{if(portfolioCache)renderPortfolio(portfolioCache)});

@@ -171,6 +171,7 @@ def aggregate(snapshots, rate=None):
     positions = [row for snap in snapshots for row in snap["positions"]]
     securities = {}
     cash = {}
+    unrealized_pl = {}
     missing = []
     for currency in ("KRW", "USD"):
         values = [amount(snap["securities"][currency]["observed"]) for snap in snapshots]
@@ -178,6 +179,8 @@ def aggregate(snapshots, rate=None):
         cash_values = [amount(snap["cash"][currency].get("amount")) for snap in snapshots]
         cash[currency] = text(sum(cash_values, Decimal(0))) if cash_values and all(v is not None for v in cash_values) else None
         if any(v is None for v in cash_values): missing.append(currency + " cash")
+        profits = [amount(row.get("unrealized_pl")) for row in positions if row.get("currency") == currency]
+        unrealized_pl[currency] = text(sum(profits, Decimal(0))) if all(value is not None for value in profits) else None
     complete_equity = all(securities[c] is not None and cash[c] is not None for c in ("KRW", "USD"))
     equity = {c: text(amount(securities[c]) + amount(cash[c])) if securities[c] is not None and cash[c] is not None else None for c in ("KRW", "USD")}
     fx = amount(rate)
@@ -186,6 +189,7 @@ def aggregate(snapshots, rate=None):
     if securities["KRW"] is not None and securities["USD"] is not None and fx is not None:
         observed_krw = text(amount(securities["KRW"]) + amount(securities["USD"]) * fx)
     return {"positions": positions, "securities": securities, "cash": cash, "equity": equity,
+            "unrealized_pl": unrealized_pl,
             "equity_krw": converted_equity, "observed_securities_krw": observed_krw,
             "status": "complete" if complete_equity and fx is not None and not missing else "partial",
             "missing": missing, "fx_rate": text(fx)}
@@ -196,13 +200,16 @@ def compare_broker_app(snapshot, metric, currency, broker_app_amount, app_as_of)
         observed = amount(snapshot["securities"][currency]["observed"])
     else:
         observed = amount(snapshot["broker_total"].get(currency)) if snapshot["source"] == "api" else None
-        if snapshot["source"] == "manual":
+        if snapshot["source"] == "manual" or snapshot.get("broker") == "toss" and observed is None:
             stock = amount(snapshot["securities"][currency]["observed"])
             cash = amount(snapshot["cash"][currency].get("amount"))
             observed = stock + cash if stock is not None and cash is not None else None
     stated = amount(broker_app_amount)
     try:
         gap = abs((datetime.fromisoformat(snapshot["as_of"]) - datetime.fromisoformat(app_as_of)).total_seconds())
+        if snapshot.get("broker") == "toss" and metric == "account_total" and snapshot["cash"][currency].get("status") == "entered":
+            cash_at = snapshot["cash"][currency].get("as_of")
+            gap = max(gap, abs((datetime.fromisoformat(cash_at) - datetime.fromisoformat(app_as_of)).total_seconds())) if cash_at else None
         if snapshot["source"] == "manual":
             timestamps = [row.get("quote_as_of") for row in snapshot["positions"] if row["currency"] == currency]
             if metric == "account_total": timestamps.append(snapshot["cash"][currency].get("as_of"))

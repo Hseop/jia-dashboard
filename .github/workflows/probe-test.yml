@@ -12,5 +12,5 @@ jobs:
           python-version: '3.12'
       - run: python -m py_compile api_probe.py
       - run: python api_probe.py --self-test
-      - run: python -m unittest -q test_lab test_accounting
+      - run: python -m unittest discover -q
       - run: python -m py_compile app.py lab.py accounting.py portfolio.py keychain.py
