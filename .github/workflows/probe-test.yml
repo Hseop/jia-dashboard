@@ -1,0 +1,14 @@
+name: Synthetic API probe tests
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m py_compile api_probe.py
+      - run: python api_probe.py --self-test
