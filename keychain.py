@@ -2,30 +2,35 @@
 import ctypes as c
 import ctypes.util
 
-security = c.CDLL(ctypes.util.find_library("Security"))
-core = c.CDLL(ctypes.util.find_library("CoreFoundation"))
 P = c.c_void_p
-core.CFStringCreateWithCString.argtypes = [P, c.c_char_p, c.c_uint32]
-core.CFStringCreateWithCString.restype = P
-core.CFDataCreate.argtypes = [P, c.c_void_p, c.c_long]
-core.CFDataCreate.restype = P
-core.CFDictionaryCreateMutable.argtypes = [P, c.c_long, P, P]
-core.CFDictionaryCreateMutable.restype = P
-core.CFDictionarySetValue.argtypes = [P, P, P]
-core.CFDataGetLength.argtypes = [P]
-core.CFDataGetLength.restype = c.c_long
-core.CFDataGetBytePtr.argtypes = [P]
-core.CFDataGetBytePtr.restype = c.POINTER(c.c_ubyte)
-core.CFRelease.argtypes = [P]
-security.SecItemAdd.argtypes = [P, P]
-security.SecItemAdd.restype = c.c_int
-security.SecItemUpdate.argtypes = [P, P]
-security.SecItemUpdate.restype = c.c_int
-security.SecItemCopyMatching.argtypes = [P, c.POINTER(P)]
-security.SecItemCopyMatching.restype = c.c_int
-security.SecItemDelete.argtypes = [P]
-security.SecItemDelete.restype = c.c_int
-
+_security_path = ctypes.util.find_library("Security")
+_core_path = ctypes.util.find_library("CoreFoundation")
+if _security_path and _core_path:
+    security = c.CDLL(_security_path)
+    core = c.CDLL(_core_path)
+    core.CFStringCreateWithCString.argtypes = [P, c.c_char_p, c.c_uint32]
+    core.CFStringCreateWithCString.restype = P
+    core.CFDataCreate.argtypes = [P, c.c_void_p, c.c_long]
+    core.CFDataCreate.restype = P
+    core.CFDictionaryCreateMutable.argtypes = [P, c.c_long, P, P]
+    core.CFDictionaryCreateMutable.restype = P
+    core.CFDictionarySetValue.argtypes = [P, P, P]
+    core.CFDataGetLength.argtypes = [P]
+    core.CFDataGetLength.restype = c.c_long
+    core.CFDataGetBytePtr.argtypes = [P]
+    core.CFDataGetBytePtr.restype = c.POINTER(c.c_ubyte)
+    core.CFRelease.argtypes = [P]
+    security.SecItemAdd.argtypes = [P, P]
+    security.SecItemAdd.restype = c.c_int
+    security.SecItemUpdate.argtypes = [P, P]
+    security.SecItemUpdate.restype = c.c_int
+    security.SecItemCopyMatching.argtypes = [P, c.POINTER(P)]
+    security.SecItemCopyMatching.restype = c.c_int
+    security.SecItemDelete.argtypes = [P]
+    security.SecItemDelete.restype = c.c_int
+else:
+    security = None
+    core = None
 
 def constant(name):
     return P.in_dll(security, name).value
@@ -43,6 +48,8 @@ def dictionary(pairs):
 
 
 def keychain(action, account, value=None):
+    if security is None or core is None:
+        raise OSError("macOS Keychain unavailable")
     service = string("com.jia.dashboard.connection-lab")
     name = string(account)
     base = dictionary([(constant("kSecClass"), constant("kSecClassGenericPassword")),
