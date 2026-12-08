@@ -1,0 +1,161 @@
+import os
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import lab
+import portfolio
+
+
+class LabTests(unittest.TestCase):
+    def tearDown(self):
+        lab._TOKENS.clear()
+
+    def test_token_reused_from_keychain_after_process_cache_clear(self):
+        stored = {}
+        calls = []
+        def fake_keychain(action, account, value=None):
+            if action == "set": stored[account] = value
+            return stored.get(account)
+        def fake_request(*args, **kwargs):
+            calls.append(args[2])
+            return 200, {}, {"access_token": "fake-token", "expires_in": 3600}
+        with patch.object(lab, "mac_keychain", fake_keychain), patch.object(lab, "request", fake_request):
+            lab.token_for("toss", "real", "cache-test-key", "cache-test-secret")
+            lab._TOKENS.clear()
+            lab.token_for("toss", "real", "cache-test-key", "cache-test-secret")
+        self.assertEqual(calls, ["/oauth2/token"])
+        self.assertNotIn("cache-test-secret", str(stored.keys()))
+
+    def test_missing_key_is_explicitly_pending(self):
+        result = lab.run_check({"broker": "toss"}, {"key": "", "secret": ""}, "auth")
+        self.assertEqual(result["state"], "live_pending")
+
+    def test_masking_does_not_return_values(self):
+        rows = lab.inspect({"accountNo": "12345678-01", "amount": "1000000", "nextCursor": "private"})
+        self.assertNotIn("12345678", str(rows))
+        self.assertNotIn("1000000", str(rows))
+        self.assertNotIn("private", str(rows))
+
+    def test_toss_cash_uses_read_only_endpoint_for_two_currencies(self):
+        calls = []
+        def fake_request(method, base, path, headers=None, params=None, form=None, body=None):
+            calls.append((method, path, params))
+            if path == "/oauth2/token": return 200, {}, {"access_token": "test-token"}
+            if path == "/api/v1/buying-power": return 200, {}, {"result": {"amount": "10"}}
+            raise AssertionError(path)
+        with patch.object(lab, "request", fake_request):
+            result = lab.run_check({"broker": "toss"}, {"key": "a", "secret": "b", "account": "1"}, "cash")
+        self.assertEqual(result["state"], "live_verified")
+        self.assertEqual([x[0] for x in calls], ["POST", "GET", "GET"])
+        self.assertEqual([x[2]["currency"] for x in calls[1:]], ["KRW", "USD"])
+        self.assertNotIn("test-token", str(result))
+
+    def test_kis_balance_verifies_account_without_order(self):
+        calls = []
+        def fake_request(method, base, path, headers=None, params=None, form=None, body=None):
+            calls.append((method, path, headers or {}))
+            if path == "/oauth2/tokenP": return 200, {}, {"access_token": "test-token"}
+            return 200, {}, {"rt_cd": "0", "output1": [], "output2": {"dnca_tot_amt": "100"}}
+        with patch.object(lab, "request", fake_request):
+            result = lab.run_check({"broker": "kis", "environment": "real"}, {"key": "a", "secret": "b", "account": "12345678-01"}, "account")
+        self.assertEqual(result["state"], "live_verified")
+        self.assertEqual(calls[1][1], "/uapi/domestic-stock/v1/trading/inquire-balance")
+        self.assertEqual(calls[1][2]["tr_id"], "TTTC8434R")
+        self.assertNotIn("12345678", str(result))
+
+    def test_kis_incomplete_pagination_fails_instead_of_partial_total(self):
+        with patch.object(lab, "token_for", return_value={"access_token": "fake-token"}), patch.object(lab, "request", return_value=(200, {"tr_cont": "M"}, {"rt_cd": "0", "output1": [], "output2": [], "ctx_area_nk100": ""})):
+            with self.assertRaisesRegex(lab.LabError, "커서"):
+                lab._kis({"broker": "kis", "environment": "real"}, {"key": "a", "secret": "b", "account": "12345678-01"}, "holdings", "", 20)
+
+    def test_manual_average_cost_and_sell(self):
+        base = {"profile_id": "manual", "trade_date": "2026-01-01", "symbol": "AAPL", "currency": "USD", "fee": "0"}
+        trades = [dict(base, id="a", sequence=1, side="BUY", quantity="2", price="100"),
+                  dict(base, id="b", sequence=2, side="BUY", quantity="2", price="200"),
+                  dict(base, id="c", sequence=3, side="SELL", quantity="1", price="250")]
+        result = portfolio.manual_positions(trades)
+        self.assertEqual(result[0]["quantity"], "3")
+        self.assertEqual(result[0]["average_price"], "150")
+        self.assertEqual(result[0]["cost"], "450")
+        with self.assertRaises(lab.LabError):
+            portfolio.manual_positions([dict(base, id="d", side="SELL", quantity="1", price="100")])
+
+
+class AppTests(unittest.TestCase):
+    def test_profile_saves_metadata_and_keychain_fields_separately(self):
+        with tempfile.TemporaryDirectory() as temp:
+            os.environ["JIA_LAB_HOME"] = temp
+            import importlib
+            import app
+            importlib.reload(app)
+            saved = {}
+            def fake_keychain(action, profile_id, field, value=None):
+                if action == "set": saved[field] = value
+                return saved.get(field, "")
+            with patch.object(app, "keychain", fake_keychain):
+                result = app.add_profile({"label": "test", "broker": "kis", "relation": "self", "environment": "real", "account": "12345678-01", "key": "test-key", "secret": "test-secret"})
+            with app.connect() as db:
+                row = dict(db.execute("SELECT * FROM profiles WHERE id=?", (result["id"],)).fetchone())
+            self.assertNotIn("test-key", str(row))
+            self.assertNotIn("12345678", str(row))
+            self.assertEqual(saved["account"], "12345678-01")
+
+    def test_toss_account_list_masks_number_and_selection_checks_membership(self):
+        with tempfile.TemporaryDirectory() as temp:
+            os.environ["JIA_LAB_HOME"] = temp
+            import importlib
+            import app
+            importlib.reload(app)
+            with app.connect() as db:
+                db.execute("INSERT INTO profiles (id,label,broker,relation,authorized,environment) VALUES (?,?,?,?,?,?)", ("profile", "test", "toss", "self", 1, "real"))
+                db.commit()
+            saved = {}
+            def fake_keychain(action, profile_id, field, value=None):
+                if action == "set": saved[field] = value
+                return "test-value"
+            response = (200, {}, {"result": [{"accountSeq": 7, "accountNo": "12345678901", "accountType": "BROKERAGE"}]})
+            with patch.object(app, "keychain", fake_keychain), patch.object(app, "token_for", return_value={"access_token": "test-token"}), patch.object(app, "request", return_value=response):
+                accounts = app.toss_accounts("profile")
+                self.assertNotIn("12345678901", str(accounts))
+                self.assertEqual(accounts[0]["accountSeq"], 7)
+                with self.assertRaises(lab.LabError): app.select_toss_account({"id": "profile", "accountSeq": 8})
+                app.select_toss_account({"id": "profile", "accountSeq": 7})
+            self.assertEqual(saved["account"], "7")
+
+    def test_samsung_family_account_is_manual_and_keyless(self):
+        with tempfile.TemporaryDirectory() as temp:
+            os.environ["JIA_LAB_HOME"] = temp
+            import importlib
+            import app
+            importlib.reload(app)
+            saved = {}
+            def fake_keychain(action, profile_id, field, value=None):
+                if action == "set": saved[field] = value
+                return saved.get(field, "")
+            with patch.object(app, "keychain", fake_keychain):
+                result = app.add_profile({"label": "family", "broker": "samsung", "relation": "family", "environment": "real", "account": "1234-5678"})
+                profile = next(x for x in app.all_profiles() if x["id"] == result["id"])
+                checked = app.check_profile({"id": result["id"], "check": "account"})
+            self.assertEqual(result["mode"], "manual")
+            self.assertEqual(saved, {"account": "1234-5678"})
+            self.assertEqual(profile["account_masked"], "••••5678")
+            self.assertEqual(checked["state"], "manual_only")
+
+    def test_manual_trade_is_local_and_rejects_oversell(self):
+        with tempfile.TemporaryDirectory() as temp:
+            os.environ["JIA_LAB_HOME"] = temp
+            import importlib
+            import app
+            importlib.reload(app)
+            with patch.object(app, "keychain", return_value=None):
+                profile = app.add_profile({"label": "manual", "broker": "samsung", "relation": "family", "environment": "real", "account": "1234-5678"})
+            base = {"profile_id": profile["id"], "trade_date": "2026-01-01", "symbol": "005930", "currency": "KRW", "fee": "0"}
+            app.add_trade(dict(base, side="BUY", quantity="10", price="100"))
+            with self.assertRaises(lab.LabError):
+                app.add_trade(dict(base, side="SELL", quantity="11", price="100"))
+            self.assertEqual(len(app.all_trades()), 1)
+            self.assertEqual(portfolio.manual_positions(app.all_trades())[0]["quantity"], "10")
+
+
+if __name__ == "__main__": unittest.main()

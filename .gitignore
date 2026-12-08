@@ -1,0 +1,13 @@
+.DS_Store
+__pycache__/
+*.pyc
+.venv/
+*.sqlite*
+*.db
+*.log
+.env*
+*secret*
+*token*
+*.pem
+*.key
+local/

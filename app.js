@@ -1,0 +1,51 @@
+const form=document.getElementById('profileForm');
+const status=(id,message,error=false)=>{const el=document.getElementById(id);el.textContent=message;el.classList.toggle('error',error)};
+async function api(path,data){const response=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),cache:'no-store'});const value=await response.json();if(!response.ok)throw Error(value.error||'요청 실패');return value}
+let profileNames={};
+let portfolioCache=null;
+const shown=value=>value===null||value===undefined||value===''?'—':String(value);
+const addCells=(body,values)=>{const tr=document.createElement('tr');for(const value of values){const td=document.createElement('td');td.textContent=shown(value);tr.append(td)}body.append(tr)};
+async function refresh(){const response=await fetch('/api/profiles',{cache:'no-store'});const data=await response.json();const select=document.getElementById('profiles');const manual=document.getElementById('manualProfiles');const list=document.getElementById('accountList');select.replaceChildren();manual.replaceChildren();list.replaceChildren();profileNames={};for(const p of data.profiles){profileNames[p.id]=p.label;const brokerName=p.broker==='toss'?'토스증권':p.broker==='kis'?'한국투자증권':'삼성증권';const option=document.createElement('option');option.value=p.id;option.textContent=`${p.label} · ${brokerName} · ${p.relation==='family'?'가족':'본인'}${p.authorized?'':' (권한 확인 대기)'}`;select.append(option);if(p.mode==='manual'){const manualOption=document.createElement('option');manualOption.value=p.id;manualOption.textContent=`${p.label} · ${brokerName}`;manual.append(manualOption)}const tr=document.createElement('tr');for(const value of [p.label,brokerName+(p.account_type?` ${p.account_type}`:''),p.owner_label|| (p.relation==='family'?'가족':'본인'),p.account_masked,p.mode==='manual'?'수동 등록 · 미검증':p.authorized?'API 연결 프로필':'권한 확인 대기']){const td=document.createElement('td');td.textContent=value;tr.append(td)}list.append(tr)}if(!data.profiles.length){const option=document.createElement('option');option.textContent='저장된 프로필이 없습니다';select.append(option)}if(!manual.options.length){const option=document.createElement('option');option.textContent='수동 계좌를 먼저 등록하세요';manual.append(option)}await loadTrades()}
+function updateLabels(){const broker=form.elements.broker.value;const manual=broker==='samsung'||broker==='toss_ria';document.getElementById('accountLabel').textContent=manual?'계좌번호 (명의자가 직접 입력)':broker==='kis'?'한국투자증권 계좌번호 (8자리-2자리)':'토스증권 accountSeq (모르면 비워두세요)';document.getElementById('credentialGroup').hidden=manual;document.getElementById('environmentGroup').hidden=manual;form.elements.account.required=manual;form.elements.environment.disabled=broker!=='kis';if(broker!=='kis')form.elements.environment.value='real';if(manual){form.elements.key.value='';form.elements.secret.value=''}}
+form.elements.broker.addEventListener('change',updateLabels);updateLabels();
+form.addEventListener('submit',async event=>{event.preventDefault();status('saveStatus','Mac Keychain에 저장 중…');const data=Object.fromEntries(new FormData(form));data.authorized=form.elements.authorized.checked;data.environment=form.elements.environment.value;try{await api('/api/profiles',data);form.reset();updateLabels();status('saveStatus','이 Mac에 저장했습니다.');await refresh()}catch(error){status('saveStatus',error.message,true)}});
+function show(result){const meta=document.getElementById('resultMeta');const names={live_verified:'실제 API 응답 확인',mock_only:'모의 응답',live_pending:'실제 호출 대기',manual_only:'수동 등록 · API 미검증'};meta.textContent=`${names[result.state]||result.state} · ${result.endpoint||''} · ${result.pages||0}페이지. ${result.note||result.message||''}`;const body=document.getElementById('fields');body.replaceChildren();for(const row of result.fields||[]){const tr=document.createElement('tr');for(const key of ['field','type','unit','masked']){const td=document.createElement('td');td.textContent=row[key]||'';tr.append(td)}body.append(tr)}}
+document.getElementById('live').addEventListener('click',async()=>{status('checkStatus','증권사 응답 확인 중…');try{const result=await api('/api/check',{id:document.getElementById('profiles').value,check:document.getElementById('check').value,symbol:document.getElementById('symbol').value.trim(),pages:Number(document.getElementById('pages').value)});show(result);status('checkStatus',result.state==='live_verified'?'실제 응답 확인 완료':result.state==='manual_only'?'수동 등록 계좌 · API 호출 없음':'실제 호출 대기')}catch(error){status('checkStatus',error.message,true)}});
+document.getElementById('mock').addEventListener('click',async()=>{try{show(await api('/api/mock',{}));status('checkStatus','모의 응답 표시 중')}catch(error){status('checkStatus',error.message,true)}});
+refresh();
+document.getElementById('loadTossAccounts').addEventListener('click',async()=>{const id=document.getElementById('profiles').value;status('tossAccountStatus','계좌 목록 조회 중…');const box=document.getElementById('tossAccounts');box.replaceChildren();try{const result=await api('/api/toss-accounts',{id});status('tossAccountStatus',`API에서 ${result.accounts.length}개 계좌를 반환했습니다.`);for(const account of result.accounts){const row=document.createElement('p');row.textContent=`${account.accountNoMasked} · ${account.accountType} · accountSeq ${account.accountSeq} `;const button=document.createElement('button');button.type='button';button.className='secondary';button.textContent='이 계좌 선택';button.addEventListener('click',async()=>{try{await api('/api/toss-select',{id,accountSeq:account.accountSeq});status('tossAccountStatus','선택한 계좌를 이 Mac의 Keychain에 저장했습니다.')}catch(error){status('tossAccountStatus',error.message,true)}});row.append(button);box.append(row)}}catch(error){status('tossAccountStatus',error.message,true)}});
+async function loadTrades(){const response=await fetch('/api/manual-trades',{cache:'no-store'});const data=await response.json();const body=document.getElementById('tradeList');body.replaceChildren();for(const trade of data.trades){const tr=document.createElement('tr');for(const value of [profileNames[trade.profile_id]||'수동 계좌',trade.trade_date,trade.symbol,trade.side==='BUY'?'매수':'매도',trade.quantity,trade.price,trade.currency]){const td=document.createElement('td');td.textContent=value;tr.append(td)}const td=document.createElement('td');const button=document.createElement('button');button.type='button';button.className='secondary';button.textContent='삭제';button.addEventListener('click',async()=>{if(!confirm('이 수동 매매내역을 삭제할까요?'))return;try{await api('/api/manual-trades/delete',{id:trade.id});status('tradeStatus','삭제했습니다.');await loadTrades()}catch(error){status('tradeStatus',error.message,true)}});td.append(button);tr.append(td);body.append(tr)}}
+const tradeForm=document.getElementById('tradeForm');tradeForm.addEventListener('submit',async event=>{event.preventDefault();status('tradeStatus','저장 중…');try{await api('/api/manual-trades',Object.fromEntries(new FormData(tradeForm)));status('tradeStatus','매매내역을 이 Mac에 저장했습니다.');tradeForm.elements.quantity.value='';tradeForm.elements.price.value='';await loadTrades()}catch(error){status('tradeStatus',error.message,true)}});
+
+function renderPortfolio(data){
+  const selected=document.getElementById('portfolioFilter').value;
+  const accounts=data.accounts.filter(account=>!selected||account.profile_id===selected);
+  const accountBody=document.getElementById('portfolioAccounts');accountBody.replaceChildren();
+  for(const account of accounts){
+    const reconcile=['KRW','USD'].map(currency=>{
+      const result=account.securities[currency];
+      return `${currency}: ${shown(result.observed)} / 증권사 ${shown(result.broker_reported)} (${result.status==='match'?'일치':result.status==='mismatch'?'불일치':'미검증'})`;
+    }).join(' · ');
+    const cash=['KRW','USD'].map(currency=>`${currency} ${shown(account.cash[currency]?.amount)}`).join(' · ');
+    const equityCheck=['KRW','USD'].map(currency=>{const check=account.account_reconciliation?.[currency];const basis=check?.basis?' · 정산 기준':'';return `${currency}: ${shown(check?.observed)} / 증권사 ${shown(check?.broker_reported)} (${check?.status==='match'?'일치':check?.status==='mismatch'?'불일치':'미검증'}${basis})`}).join(' · ');
+    addCells(accountBody,[profileNames[account.profile_id]||'계좌',account.stale?'지난 결과':account.source==='manual'?'수동·미검증':'실제 API 응답 · 부분 검증',account.as_of,reconcile,cash,equityCheck,account.missing.join(', ')]);
+  }
+  const body=document.getElementById('positionList');body.replaceChildren();
+  for(const row of data.positions.filter(row=>!selected||row.profile_id===selected)){
+    addCells(body,[profileNames[row.profile_id]||'계좌',row.stale?'지난 결과':row.source==='api'?'API':'수동',row.symbol+(row.name?` · ${row.name}`:''),row.quantity,row.average_price,row.last_price,row.market_value,row.unrealized_pl,row.currency]);
+  }
+  const totals=data.totals;
+  document.getElementById('portfolioTotals').textContent=`${totals.status==='complete'?'전체 순자산 검증 완료':'부분 조회 · 전체 순자산 미확인'} · 조회된 종목 평가액 KRW ${shown(totals.securities.KRW)} / USD ${shown(totals.securities.USD)} · 확인된 현금 KRW ${shown(totals.cash.KRW)} / USD ${shown(totals.cash.USD)} · 전체 순자산 KRW ${shown(totals.equity_krw)} · 참고 환율 ${shown(totals.fx_rate)} USD/KRW`;
+  status('portfolioStatus',data.errors.length?`일부 조회 미완료: ${data.errors.map(x=>(profileNames[x.profile_id]||'시세')+' '+x.message).join('; ')}`:`조회 완료 · ${data.as_of}`);
+}
+document.getElementById('portfolioFilter').addEventListener('change',()=>{if(portfolioCache)renderPortfolio(portfolioCache)});
+document.getElementById('loadPortfolio').addEventListener('click',async()=>{
+  status('portfolioStatus','API 잔고와 수동 내역을 불러오는 중…');
+  try{
+    const data=await api('/api/portfolio',{});portfolioCache=data;
+    const filter=document.getElementById('portfolioFilter');const previous=filter.value;filter.replaceChildren();
+    const all=document.createElement('option');all.value='';all.textContent='전체 계좌';filter.append(all);
+    for(const account of data.accounts){const option=document.createElement('option');option.value=account.profile_id;option.textContent=profileNames[account.profile_id]||'계좌';filter.append(option)}
+    filter.value=previous;renderPortfolio(data);
+  }catch(error){status('portfolioStatus',error.message,true)}
+});

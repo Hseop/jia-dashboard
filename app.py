@@ -1,0 +1,381 @@
+"""Local-only API Connection Lab. No broker response or credential is logged or stored in SQLite."""
+import json
+import os
+import re
+import secrets
+import sqlite3
+import datetime as dt
+from decimal import Decimal
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlparse
+
+from lab import LabError, run_check, CHECKS, token_for, request, TOSS
+from keychain import keychain as mac_keychain
+from portfolio import manual_positions, add_manual_quotes, dec, number
+from accounting import aggregate, amount, kis_snapshot, received_at, text, toss_snapshot, _summary, _equity_check
+from lab import _toss, _kis
+
+ROOT = Path(__file__).parent
+HOME = Path(os.environ.get("JIA_LAB_HOME", Path.home() / "Library" / "Application Support" / "JIA Connection Lab"))
+DB = HOME / "profiles.sqlite3"
+PORT = int(os.environ.get("JIA_LAB_PORT", "8765"))
+
+
+def connect():
+    HOME.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(HOME, 0o700)
+    db = sqlite3.connect(DB)
+    db.row_factory = sqlite3.Row
+    db.execute("CREATE TABLE IF NOT EXISTS profiles (id TEXT PRIMARY KEY, label TEXT NOT NULL, broker TEXT NOT NULL, relation TEXT NOT NULL, authorized INTEGER NOT NULL, environment TEXT NOT NULL)")
+    columns = {row[1] for row in db.execute("PRAGMA table_info(profiles)")}
+    if "mode" not in columns:
+        db.execute("ALTER TABLE profiles ADD COLUMN mode TEXT NOT NULL DEFAULT 'api'")
+    if "account_type" not in columns:
+        db.execute("ALTER TABLE profiles ADD COLUMN account_type TEXT NOT NULL DEFAULT ''")
+    if "owner_label" not in columns:
+        db.execute("ALTER TABLE profiles ADD COLUMN owner_label TEXT NOT NULL DEFAULT ''")
+    db.execute("CREATE TABLE IF NOT EXISTS manual_trades (id TEXT PRIMARY KEY, profile_id TEXT NOT NULL REFERENCES profiles(id), trade_date TEXT NOT NULL, symbol TEXT NOT NULL, side TEXT NOT NULL CHECK(side IN ('BUY','SELL')), quantity TEXT NOT NULL, price TEXT NOT NULL, fee TEXT NOT NULL, currency TEXT NOT NULL CHECK(currency IN ('KRW','USD')))")
+    db.execute("CREATE INDEX IF NOT EXISTS manual_trades_profile_date ON manual_trades(profile_id,trade_date)")
+    db.execute("CREATE TABLE IF NOT EXISTS account_snapshots (profile_id TEXT PRIMARY KEY REFERENCES profiles(id), as_of TEXT NOT NULL, data_json TEXT NOT NULL)")
+    db.commit()
+    os.chmod(DB, 0o600)
+    return db
+
+
+def keychain(action, profile_id, field, value=None):
+    if field not in ("key", "secret", "account"):
+        raise ValueError("invalid field")
+    try:
+        return mac_keychain(action, profile_id + ":" + field, value)
+    except (OSError, RuntimeError):
+        raise LabError("Mac Keychain 저장/조회 실패")
+
+
+def all_profiles():
+    with connect() as db:
+        rows = [dict(row) for row in db.execute("SELECT * FROM profiles ORDER BY label")]
+    for row in rows:
+        try: account = keychain("get", row["id"], "account")
+        except LabError: account = ""
+        row["account_masked"] = "••••" + account[-4:] if account else "미입력/자동 선택"
+    return rows
+
+
+def add_profile(data):
+    label = str(data.get("label", "")).strip()
+    owner_label = str(data.get("owner_label", "")).strip()
+    selected_broker = data.get("broker")
+    broker = "toss" if selected_broker == "toss_ria" else selected_broker
+    mode = "manual" if selected_broker in ("toss_ria", "samsung") else "api"
+    account_type = "RIA" if selected_broker == "toss_ria" else ""
+    relation = data.get("relation")
+    environment = data.get("environment", "real")
+    if not label or len(label) > 50 or len(owner_label) > 50 or broker not in ("toss", "kis", "samsung") or relation not in ("self", "family"):
+        raise LabError("프로필 이름, 증권사, 명의자 구분을 확인하세요")
+    if environment not in (("real", "paper") if broker == "kis" else ("real",)):
+        raise LabError("투자 환경이 올바르지 않습니다")
+    authorized = bool(data.get("authorized")) if relation == "family" else True
+    profile_id = secrets.token_hex(12)
+    account = str(data.get("account", "")).strip()
+    key = str(data.get("key", "")).strip()
+    password = str(data.get("secret", "")).strip()
+    if (key and not password) or (password and not key):
+        raise LabError("API 키와 시크릿을 함께 입력하세요")
+    if mode == "manual" and (key or password):
+        raise LabError("수동 계좌에는 API 키를 입력하지 마세요")
+    if mode == "manual" and not account:
+        raise LabError("수동 계좌번호를 입력하세요")
+    if broker == "kis" and account and not re.fullmatch(r"\d{8}-\d{2}", account):
+        raise LabError("한국투자증권 계좌는 8자리-2자리로 입력하세요")
+    if broker == "toss" and mode == "api" and account and not account.isdigit():
+        raise LabError("토스증권 계좌에는 accountSeq 숫자를 입력하세요")
+    if mode == "manual" and not re.fullmatch(r"[0-9-]{4,32}", account):
+        raise LabError("수동 계좌번호는 숫자와 하이픈만 입력하세요")
+    stored = []
+    try:
+        for field, value in (("account", account), ("key", key), ("secret", password)):
+            if value:
+                keychain("set", profile_id, field, value)
+                stored.append(field)
+        with connect() as db:
+            db.execute("INSERT INTO profiles (id,label,broker,relation,authorized,environment,mode,account_type,owner_label) VALUES (?,?,?,?,?,?,?,?,?)", (profile_id, label, broker, relation, int(authorized), environment, mode, account_type, owner_label))
+            db.commit()
+    except Exception:
+        for field in stored:
+            try: keychain("delete", profile_id, field)
+            except LabError: pass
+        raise
+    return {"id": profile_id, "label": label, "broker": broker, "mode": mode, "state": "saved_local"}
+
+
+def check_profile(data):
+    profile_id = str(data.get("id", ""))
+    with connect() as db:
+        row = db.execute("SELECT * FROM profiles WHERE id=?", (profile_id,)).fetchone()
+    if not row: raise LabError("프로필을 찾을 수 없습니다")
+    profile = dict(row)
+    if profile["mode"] == "manual":
+        return {"state": "manual_only", "message": "수동 등록 계좌입니다. 공식 API 호출은 하지 않았습니다."}
+    if profile["relation"] == "family" and not profile["authorized"]:
+        raise LabError("가족 명의자의 직접 발급 및 약관상 공유/위임 허용 확인이 필요합니다")
+    secret = {field: keychain("get", profile_id, field) for field in ("key", "secret", "account")}
+    return run_check(profile, secret, str(data.get("check", "")), str(data.get("symbol", "")), int(data.get("pages", 1)))
+
+
+def toss_accounts(profile_id):
+    with connect() as db:
+        row = db.execute("SELECT * FROM profiles WHERE id=?", (profile_id,)).fetchone()
+    if not row or row["broker"] != "toss" or row["mode"] != "api": raise LabError("토스증권 API 프로필을 선택하세요")
+    if row["relation"] == "family" and not row["authorized"]:
+        raise LabError("가족 명의자의 허용 확인이 필요합니다")
+    key = keychain("get", profile_id, "key")
+    secret = keychain("get", profile_id, "secret")
+    if not key or not secret: raise LabError("API 키와 시크릿이 필요합니다")
+    token = token_for("toss", "real", key, secret)["access_token"]
+    _, _, response = request("GET", TOSS, "/api/v1/accounts", {"Authorization": "Bearer " + token})
+    result = response.get("result", [])
+    if not isinstance(result, list): raise LabError("계좌 목록 응답 형식 오류")
+    accounts = []
+    for item in result:
+        if not isinstance(item, dict): continue
+        seq = item.get("accountSeq")
+        if not isinstance(seq, int): continue
+        number = str(item.get("accountNo", ""))
+        accounts.append({"accountSeq": seq, "accountNoMasked": "••••" + number[-4:] if number else "번호 없음", "accountType": str(item.get("accountType", ""))})
+    return accounts
+
+
+def select_toss_account(data):
+    profile_id = str(data.get("id", ""))
+    selected = str(data.get("accountSeq", ""))
+    if not selected.isdigit(): raise LabError("계좌 식별값 형식 오류")
+    accounts = toss_accounts(profile_id)
+    if selected not in {str(item["accountSeq"]) for item in accounts}:
+        raise LabError("API 계좌 목록에 없는 식별값입니다")
+    keychain("set", profile_id, "account", selected)
+    return {"state": "saved_local", "message": "선택한 계좌 식별값을 Keychain에 저장했습니다"}
+
+
+def all_trades():
+    with connect() as db:
+        return [dict(row) for row in db.execute("SELECT rowid AS sequence, * FROM manual_trades ORDER BY trade_date DESC, rowid DESC")]
+
+
+def add_trade(data):
+    profile_id = str(data.get("profile_id", ""))
+    with connect() as db:
+        row = db.execute("SELECT mode FROM profiles WHERE id=?", (profile_id,)).fetchone()
+    if not row or row["mode"] != "manual": raise LabError("수동 등록 계좌만 매매내역을 입력할 수 있습니다")
+    date = str(data.get("trade_date", ""))
+    try: parsed = dt.date.fromisoformat(date)
+    except ValueError: raise LabError("매매일자를 확인하세요") from None
+    if parsed > dt.date.today(): raise LabError("미래 매매일자는 입력할 수 없습니다")
+    symbol = str(data.get("symbol", "")).strip().upper()
+    side = data.get("side")
+    currency = data.get("currency")
+    if not re.fullmatch(r"[A-Z0-9.\-]{1,16}", symbol) or side not in ("BUY", "SELL") or currency not in ("KRW", "USD"):
+        raise LabError("종목코드·매매 구분·통화를 확인하세요")
+    values = {}
+    for field in ("quantity", "price", "fee"):
+        raw = str(data.get(field, "0"))
+        if not re.fullmatch(r"\d{1,18}(?:\.\d{1,8})?", raw): raise LabError("수량·가격·수수료 형식을 확인하세요")
+        values[field] = dec(raw)
+    if values["quantity"] <= 0: raise LabError("수량은 0보다 커야 합니다")
+    record = {"id": secrets.token_hex(12), "profile_id": profile_id, "trade_date": date,
+              "symbol": symbol, "side": side, "currency": currency,
+              **{field: number(value) for field, value in values.items()}}
+    with connect() as db:
+        db.execute("INSERT INTO manual_trades VALUES (?,?,?,?,?,?,?,?,?)",
+                   tuple(record[field] for field in ("id", "profile_id", "trade_date", "symbol", "side", "quantity", "price", "fee", "currency")))
+        # Check the full timeline, including later sales after a backdated insertion.
+        timeline = [dict(row) for row in db.execute("SELECT rowid AS sequence, * FROM manual_trades WHERE profile_id=?", (profile_id,))]
+        manual_positions(timeline)
+        db.commit()
+    return {"state": "saved_local", "id": record["id"]}
+
+
+def delete_trade(data):
+    trade_id = str(data.get("id", ""))
+    with connect() as db:
+        row = db.execute("SELECT profile_id FROM manual_trades WHERE id=?", (trade_id,)).fetchone()
+        if not row: raise LabError("매매내역을 찾을 수 없습니다")
+        db.execute("DELETE FROM manual_trades WHERE id=?", (trade_id,))
+        timeline = [dict(item) for item in db.execute("SELECT rowid AS sequence, * FROM manual_trades WHERE profile_id=?", (row["profile_id"],))]
+        manual_positions(timeline)
+        db.commit()
+    return {"state": "deleted_local"}
+
+
+def portfolio_data():
+    profiles = all_profiles()
+    trades = all_trades()
+    errors = []
+    secrets_by_id = {}
+    snapshots = []
+    toss_profile = None
+    for profile in profiles:
+        if profile["mode"] != "api": continue
+        if not profile["authorized"]:
+            errors.append({"profile_id": profile["id"], "message": "명의자 권한 확인 대기"})
+            continue
+        try:
+            credentials = {field: keychain("get", profile["id"], field) for field in ("key", "secret", "account")}
+            secrets_by_id[profile["id"]] = credentials
+            if not credentials["key"] or not credentials["secret"]:
+                raise LabError("API 키 미입력")
+            at = received_at()
+            if profile["broker"] == "toss":
+                toss_profile = profile
+                raw = _toss(profile, credentials, "holdings", "", 1)[0][0]
+                try:
+                    power = _toss(profile, credentials, "cash", "", 1)[0][0]
+                except LabError:
+                    power = None
+                    errors.append({"profile_id": profile["id"], "message": "매수가능금액 미조회"})
+                snap = toss_snapshot(profile["id"], raw, power, at)
+            else:
+                raw = _kis(profile, credentials, "holdings", "", 20)[0][0]
+                snap = kis_snapshot(profile["id"], raw, at)
+            with connect() as db:
+                db.execute("INSERT INTO account_snapshots (profile_id,as_of,data_json) VALUES (?,?,?) ON CONFLICT(profile_id) DO UPDATE SET as_of=excluded.as_of,data_json=excluded.data_json",
+                           (profile["id"], at, json.dumps(snap, ensure_ascii=False)))
+                db.commit()
+            snapshots.append(snap)
+        except (LabError, ValueError, KeyError, TypeError):
+            errors.append({"profile_id": profile["id"], "message": "API 잔고 갱신 실패"})
+            with connect() as db:
+                old = db.execute("SELECT data_json FROM account_snapshots WHERE profile_id=?", (profile["id"],)).fetchone()
+            if old:
+                stale = json.loads(old["data_json"])
+                stale["stale"] = True
+                snapshots.append(stale)
+            else:
+                errors.append({"profile_id": profile["id"], "message": "이전 잔고도 없음"})
+    positions = manual_positions(trades)
+    try:
+        warning = add_manual_quotes(positions, profiles, secrets_by_id)
+        if warning: errors.append({"profile_id": "", "message": warning})
+    except (LabError, ValueError):
+        errors.append({"profile_id": "", "message": "수동 종목 현재가 조회 실패"})
+    for profile in profiles:
+        if profile["mode"] != "manual": continue
+        rows = [row for row in positions if row["profile_id"] == profile["id"]]
+        at = received_at()
+        for row in rows:
+            row["as_of"] = at
+            row["unrealized_pl"] = text(amount(row["market_value"]) - amount(row["cost"])) if row.get("market_value") is not None else None
+        snapshots.append({"profile_id": profile["id"], "broker": profile["broker"], "source": "manual", "as_of": at,
+                          "positions": rows, "securities": {c: _summary(rows, c) for c in ("KRW", "USD")},
+                          "cash": {c: {"amount": None, "status": "unavailable"} for c in ("KRW", "USD")},
+                          "buying_power": {c: {"amount": None} for c in ("KRW", "USD")},
+                          "broker_total": {"KRW": None, "USD": None},
+                          "account_reconciliation": {c: _equity_check(None, None, None, c) for c in ("KRW", "USD")},
+                          "missing": ["manual cash", "broker evaluation"], "status": "partial"})
+    fx = None
+    fx_meta = None
+    if toss_profile and toss_profile["id"] in secrets_by_id:
+        try:
+            response = _toss(toss_profile, secrets_by_id[toss_profile["id"]], "fx", "", 1)[0][0]
+            rate = response.get("result", {})
+            if rate.get("baseCurrency") == "USD" and rate.get("quoteCurrency") == "KRW":
+                fx = rate.get("midRate")
+                fx_meta = {"source": "Toss reference midRate", "valid_from": rate.get("validFrom"),
+                           "valid_until": rate.get("validUntil"), "rate": fx}
+        except (LabError, ValueError, AttributeError):
+            errors.append({"profile_id": "", "message": "환율 미조회"})
+    current = [snap for snap in snapshots if not snap.get("stale")]
+    totals = aggregate(current, fx)
+    if len(snapshots) != len(profiles) or any(snap.get("stale") for snap in snapshots) or errors:
+        totals["status"] = "partial"
+        totals["equity_krw"] = None
+    return {"positions": [row | {"stale": bool(snap.get("stale"))} for snap in snapshots for row in snap["positions"]], "trades": trades, "totals": totals,
+            "accounts": snapshots, "fx": fx_meta, "errors": errors, "as_of": received_at(),
+            "note": "미확인 현금·미결제·수동 계좌를 0으로 취급하지 않습니다. 환산액은 참고 환율 기준이며 완전한 계좌 순자산과 다릅니다."}
+
+
+def mock_check():
+    return {"state": "mock_only", "endpoint": "모의 응답", "pages": 1, "fields": [
+        {"field": "$.result.accountSeq", "type": "number", "unit": "식별자", "masked": "[가림]"},
+        {"field": "$.result.holdings[0].quantity", "type": "string", "unit": "주/개 가능성: 공식 필드 설명 확인", "masked": "[가림]"}],
+        "note": "네트워크 호출 없이 만든 예시입니다. 실제 연결 검증 결과가 아닙니다."}
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass  # URLs, account data, and broker errors never enter server logs.
+
+    def send_json(self, status, value):
+        body = json.dumps(value, ensure_ascii=False).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; form-action 'self'; frame-ancestors 'none'")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if self.path == "/":
+            body = (ROOT / "index.html").read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; form-action 'self'; frame-ancestors 'none'")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        elif self.path == "/app.js":
+            body = (ROOT / "app.js").read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/javascript; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        elif self.path == "/api/profiles":
+            self.send_json(200, {"profiles": all_profiles(), "checks": CHECKS})
+        elif self.path == "/api/manual-trades":
+            self.send_json(200, {"trades": all_trades()})
+        else:
+            self.send_json(404, {"error": "찾을 수 없습니다"})
+
+    def do_POST(self):
+        # Same-origin check also blocks drive-by requests from other local web pages.
+        origin = self.headers.get("Origin", "")
+        host = self.headers.get("Host", "")
+        if not origin or urlparse(origin).netloc != host or urlparse(origin).scheme not in ("http", "https"):
+            self.send_json(403, {"error": "요청 출처가 올바르지 않습니다"})
+            return
+        if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
+            self.send_json(415, {"error": "JSON 요청만 받습니다"})
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if length <= 0 or length > 10_000: raise LabError("입력 크기 오류")
+            data = json.loads(self.rfile.read(length))
+            if not isinstance(data, dict): raise LabError("입력 형식 오류")
+            if self.path == "/api/profiles": result = add_profile(data)
+            elif self.path == "/api/check": result = check_profile(data)
+            elif self.path == "/api/mock": result = mock_check()
+            elif self.path == "/api/toss-accounts": result = {"accounts": toss_accounts(str(data.get("id", "")))}
+            elif self.path == "/api/toss-select": result = select_toss_account(data)
+            elif self.path == "/api/manual-trades": result = add_trade(data)
+            elif self.path == "/api/manual-trades/delete": result = delete_trade(data)
+            elif self.path == "/api/portfolio": result = portfolio_data()
+            else:
+                self.send_json(404, {"error": "찾을 수 없습니다"})
+                return
+            self.send_json(200, result)
+        except (LabError, ValueError, json.JSONDecodeError) as exc:
+            self.send_json(400, {"error": str(exc)})
+        except Exception:
+            self.send_json(500, {"error": "처리 실패. 로컬 앱 상태를 확인하세요"})
+
+
+if __name__ == "__main__":
+    connect().close()
+    server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+    print("JIA Connection Lab: http://127.0.0.1:" + str(PORT))
+    server.serve_forever()

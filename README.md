@@ -1,0 +1,71 @@
+# JIA API Connection Lab
+
+Mac에서 실행하는 조회 전용 연결 확인 앱입니다. **실제 주문 API는 호출하지 않습니다.** 공개 저장소에는 실키, 계좌번호, 토큰, 조회 응답을 넣지 마세요.
+
+## 실행
+
+```bash
+cd "/Users/jameshwang/Documents/ChatGPT/JIA Dashboard/jia-dashboard"
+python3 app.py
+```
+
+브라우저에서 `http://127.0.0.1:8765`를 엽니다. Python 3.9 이상과 macOS가 필요하며 Python 패키지 설치는 필요하지 않습니다. 프로필과 정리된 최근 잔고 결과는 `~/Library/Application Support/JIA Connection Lab/profiles.sqlite3`에 저장됩니다. API Key, Secret, 계좌번호/accountSeq와 재사용 토큰은 Mac Keychain에 저장됩니다. API 원본 응답은 디스크에 저장하지 않습니다. 앱과 브라우저가 같은 Mac에 있을 때 입력 폼 통신은 루프백에만 머뭅니다.
+
+프로필을 만들 때 키 없이 저장할 수 있습니다. 이 상태의 조회는 `실제 호출 대기`이며, `모의 응답` 버튼은 별도의 가상 결과만 보여줍니다. 실제 키로 확인한 경우만 `실제 API 응답 확인`으로 표시됩니다. 키를 다시 입력하거나 프로필을 삭제해야 할 때는 현재 버전에서 새 프로필을 만드세요. Keychain 항목 삭제 관리 화면은 아직 없습니다.
+
+### 증권사 입력
+
+- 토스증권: 본인 계좌의 Open API Client ID와 Client Secret을 입력합니다. 저장 후 화면 아래 **토스 계좌 목록 보기**를 누르면 API가 반환한 계좌의 마스킹된 계좌번호·`accountType`·`accountSeq`를 확인하고 선택할 수 있습니다. 계좌가 하나면 비워 둬도 자동 선택합니다. 현재 공식 API는 종합매매(`BROKERAGE`) 계좌만 목록에 반환하며, 자녀계좌는 사용할 수 없습니다. 앱에 두 번째 계좌가 보이지 않으면 그 계좌의 유형과 API 지원 여부를 토스증권에서 확인해야 합니다.
+- 한국투자증권: KIS Developers 실전 또는 모의 App Key/Secret과 계좌번호 `12345678-01` 형식을 입력합니다. 이 증권사는 계좌 목록 자동 발견 대신 입력 계좌의 잔고 조회 성공으로 연결을 확인합니다.
+- 가족 명의: 해당 명의자가 직접 발급하고 이 Mac의 앱에 입력해야 합니다. 해당 증권사 약관상 키 공유·위임 또는 이 이용 방식이 허용되는지 확인 전에는 실제 조회하지 마세요. 가족 프로필은 확인 체크 없이 실제 조회가 차단됩니다. 이 체크는 사용자의 확인 기록일 뿐, 증권사의 허가를 대신하지 않습니다.
+- 삼성증권: 현재 확인 가능한 공식 개인용 조회 API 명세가 없어 **수동 등록**으로만 지원합니다. 명의자가 계좌번호를 직접 입력하면 Keychain에 저장되고 계좌 목록에는 끝 4자리와 `수동 등록 · 미검증` 상태가 표시됩니다. API 키 입력란은 나오지 않으며 자동 잔고 조회도 하지 않습니다.
+- 토스증권 RIA: 공식 API 계좌 목록이 종합매매 계좌만 반환하므로 필요할 때 **토스증권 RIA 수동 등록**을 선택해 추가할 수 있습니다. 현재 사용자의 RIA 계좌는 등록하지 않았습니다.
+
+화면의 **등록된 계좌 목록**은 토스·한국투자 API 프로필과 수동 계좌를 함께 보여줍니다. 계좌번호는 Keychain에서 읽어 끝 4자리만 표시하며 SQLite에는 저장하지 않습니다. `수동 등록`은 계좌 소유나 잔고가 검증됐다는 의미가 아닙니다.
+
+## 자동·수동 통합 포트폴리오
+
+수동 계좌를 등록한 뒤 **수동 매매내역 입력**에서 매수·매도를 기록합니다. 매매일, 종목코드, 통화, 수량, 주당 가격, 수수료를 이 Mac의 SQLite DB에 저장합니다. 기존 보유분은 최초 매수 내역을 입력해야 보유 수량이 맞습니다. 같은 날짜의 거래는 입력 순서로 처리하며, 당시 보유 수량보다 많은 매도는 저장하지 않습니다. 잘못 입력한 거래는 삭제할 수 있으나, 뒤의 매매를 무효하게 만드는 삭제는 거부됩니다.
+
+**통합 포트폴리오 → 새로고침**은 API 계좌의 잔고를 증권사에서 그때 조회하고, 수동 계좌는 로컬 매매내역으로 수량과 평균 취득원가를 계산합니다. 연결된 토스증권 API 키가 있으면 수동 종목의 현재가도 조회합니다. API 원본 응답과 토큰은 DB에 저장하지 않습니다. 정리된 최신 계좌 잔고는 로컬 DB에 보관하며, 재조회에 실패하면 지난 결과로 표시하고 현재 합계에서 제외합니다. 계좌별 종목 평가액과 증권사 요약값을 같은 응답에서 검산합니다. 한투 국내 계좌 총액은 정산 기준 금액과 종목 평가액의 합으로 별도 검산합니다. KRW와 USD는 따로 표시하고, 현금이 미확인인 계좌와 수동 계좌는 전체 순자산으로 확정하지 않습니다. 토스 `cashBuyingPower`는 매수가능금액이므로 예수금으로 더하지 않습니다. 수동 계좌의 현금·배당·입출금·주식분할·세금과 확정 손익은 아직 반영하지 않습니다.
+
+## 검사 범위와 제한
+
+| 항목 | 토스증권 | 한국투자증권 |
+| --- | --- | --- |
+| 인증 | OAuth2 Client Credentials | OAuth2 tokenP |
+| 계좌 식별 | 계좌 목록 | 입력 계좌 국내 잔고 조회 |
+| 보유종목 | 국내·미국 통합 holdings | 국내 잔고 + 미국 잔고 |
+| 예수금 | KRW·USD 매수가능금액만 제공 확인. 예수금/계좌 총액은 미확인 | 국내 `dnca_tot_amt` 확인. 미국 외화 예수금은 별도 확인 필요 |
+| 국내/미국 현재가 | prices | 국내 inquire-price / 미국 price |
+| 환율 | USD/KRW 참고 환율 | 정확한 환율 종목코드 확인 전 대기 |
+| 주문/체결 | 종료 주문 목록 | 국내 일별 주문체결, 최근 7일 |
+| 거래 내역 | 거래 내역 | 해외 주문체결, 최근 7일. 입출금·배당 전체 내역은 미구현 |
+
+각 검사는 실제 응답의 필드명·자료형·값을 가린 예시를 보여줍니다. 단위는 필드 이름을 기준으로 추정하거나 `미확인`이라고 표시합니다. 증권사별 필드 설명을 확인하기 전 단위 추정을 재무 계산에 쓰지 마세요. 목록은 최대 3페이지까지만 따라갑니다. 토스증권의 `nextCursor`와 한국투자증권의 `tr_cont` 및 `CTX_AREA_*`를 사용합니다. 오류 화면에는 HTTP 상태 또는 증권사 오류 코드만 표시하고 응답 본문은 표시하지 않습니다. 실시간 스트림과 주문 생성·수정·취소는 범위 밖입니다.
+
+## 외부에서 열기
+
+이 앱은 `127.0.0.1`에만 바인딩합니다. 개인 기기에서 외부 접속하려면 Mac과 그 기기에 Tailscale을 설치하고 같은 tailnet에 로그인한 뒤, Mac에서 다음을 실행합니다.
+
+```bash
+tailscale serve 8765
+```
+
+명령이 출력하는 `https://...ts.net` 주소를 사용하세요. Tailscale Serve는 tailnet 안의 기기에만 HTTPS로 연결합니다. **Funnel은 사용하지 마세요.** tailnet의 접근 제어에서 본인 기기만 이 Mac의 Serve에 접근하도록 제한하는 것이 적절합니다. Mac과 앱 프로세스가 켜져 있어야 접속할 수 있습니다. 현재 환경에는 Tailscale CLI가 없어 원격 접속은 아직 실제로 확인하지 못했습니다.
+
+## 공식 자료 (2026-12-08 확인)
+
+- [토스증권 OpenAPI JSON 명세](https://openapi.tossinvest.com/openapi-docs/latest/openapi.json), [인증 가이드](https://developers.tossinvest.com/docs/auth), [서비스 안내](https://home.tossinvest.com/ko/open-api): 계좌 보유 투자자 본인 발급, OAuth2 Client Credentials, 계좌·보유주식·거래·주문조회·시세·환율 범위.
+- [한국투자증권 공식 Open Trading API 예제](https://github.com/koreainvestment/open-trading-api), [KIS Developers](https://apiportal.koreainvestment.com/apiservice): tokenP 인증, 실전/모의 호스트, 거래 ID와 조회 파라미터.
+- [한국투자증권 오픈 API 약관 개정 안내](https://securities.koreainvestment.com/main/customer/notice/Notice.jsp?cmd=TF04ga000002&num=44503), [한국투자증권 약관 전문](https://file.koreainvestment.com/updata/namo/09101613%EC%98%A4%ED%94%88API%EC%84%9C%EB%B9%84%EC%8A%A4%EC%9D%B4%EC%9A%A9%EC%95%BD%EA%B4%80_%EC%A0%84%EB%AC%B8.pdf): 제휴 이용기관 사용자용 약관은 본인 명의 계좌를 전제로 합니다. 가족 키를 공유해도 되는지 일반 허용으로 읽지 않았습니다.
+- [Tailscale Serve 문서](https://tailscale.com/docs/features/tailscale-serve): tailnet 전용 HTTPS 접근.
+- [토스증권 Account 명세](https://openapi.tossinvest.com/openapi-docs/latest/openapi.json): 현재 종합매매 계좌만 목록 반환. RIA 유형은 스키마에 정의돼 있으나 현재 목록에서는 노출되지 않습니다.
+
+## 테스트
+
+```bash
+PYTHONPYCACHEPREFIX=/tmp/jia-pycache python3 -m unittest -v test_lab test_accounting
+```
+
+테스트는 가짜 자격증명과 모의 HTTP 응답만 사용합니다. 실제 증권사 호출은 사용자가 이 Mac에서 본인 키를 입력한 뒤에만 가능합니다. 현재 단계별 검증 결과와 남은 작업은 [Issue #1 진행 상태](docs/issue-1-status.md)에 기록합니다.
