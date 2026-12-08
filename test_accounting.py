@@ -1,6 +1,6 @@
 import unittest
 
-from accounting import aggregate, kis_snapshot, toss_snapshot
+from accounting import aggregate, compare_broker_app, kis_snapshot, toss_snapshot
 
 
 class AccountingTests(unittest.TestCase):
@@ -34,6 +34,26 @@ class AccountingTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             toss_snapshot("toss-1", {"result": {"items": [{"symbol": "AAPL", "currency": "USD", "quantity": "1"}],
                                                    "marketValue": {"amount": {"USD": "1"}}}})
+
+    def test_kis_us_deposit_selects_one_country_row_without_summing_buying_power(self):
+        margin = {"output": [
+            {"crcy_cd": "USD", "natn_name": "미국", "frcr_dncl_amt1": "12", "frcr_ord_psbl_amt1": "100", "ustl_buy_amt": "3", "ustl_sll_amt": "4", "frcr_rcvb_amt": "1", "bass_exrt": "0"},
+            {"crcy_cd": "USD", "natn_name": "기타", "frcr_dncl_amt1": "12", "frcr_ord_psbl_amt1": "100"},
+        ]}
+        balance = {"domestic": {"output1": [], "output2": [{"dnca_tot_amt": "0", "scts_evlu_amt": "0", "tot_evlu_amt": "0", "nxdy_excc_amt": "0"}]}, "us": {"output1": []}}
+        snap = kis_snapshot("kis", balance, margin)
+        self.assertEqual(snap["cash"]["USD"]["amount"], "12")
+        self.assertEqual(snap["buying_power"]["USD"]["amount"], "100")
+        self.assertEqual(snap["unsettled"]["USD"]["buy"], "3")
+        self.assertIsNone(snap["fx"]["rate"])
+        margin["output"].append(dict(margin["output"][0]))
+        with self.assertRaises(ValueError): kis_snapshot("kis", balance, margin)
+
+    def test_broker_app_comparison_requires_matching_time_and_available_metric(self):
+        snap = toss_snapshot("toss", {"result": {"items": [], "marketValue": {"amount": {"krw": "0", "usd": None}}}}, at="2026-01-01T00:00:00+00:00")
+        self.assertEqual(compare_broker_app(snap, "securities", "KRW", "0", "2026-01-01T00:00:30+00:00")["status"], "match")
+        self.assertEqual(compare_broker_app(snap, "securities", "KRW", "1", "2026-01-01T00:02:00+00:00")["status"], "time_gap")
+        self.assertEqual(compare_broker_app(snap, "account_total", "KRW", "1", "2026-01-01T00:00:00+00:00")["status"], "unavailable")
 
 
 if __name__ == "__main__":

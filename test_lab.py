@@ -83,6 +83,50 @@ class LabTests(unittest.TestCase):
 
 
 class AppTests(unittest.TestCase):
+    def test_host_allowlist_blocks_dns_rebinding_names(self):
+        import app
+        self.assertTrue(app.trusted_host("127.0.0.1:" + str(app.PORT)))
+        self.assertFalse(app.trusted_host("attacker.example:" + str(app.PORT)))
+        self.assertFalse(app.trusted_host("127.0.0.1:9999"))
+
+    def test_manual_cash_and_app_comparison_stay_local_and_do_not_create_false_holdings(self):
+        with tempfile.TemporaryDirectory() as temp:
+            os.environ["JIA_LAB_HOME"] = temp
+            import importlib
+            import app
+            importlib.reload(app)
+            values = {}
+            def fake_keychain(action, profile_id, field, value=None):
+                if action == "set": values[(profile_id,field)] = value
+                return values.get((profile_id,field), "")
+            with patch.object(app, "keychain", fake_keychain):
+                profile = app.add_profile({"label": "manual", "owner_label": "family one", "broker": "samsung", "relation": "family", "environment": "real", "account": "1234-5678"})
+                app.save_manual_cash({"profile_id": profile["id"], "currency": "USD", "amount": "12.5", "as_of": "2026-01-01T00:00:00+09:00"})
+                app.save_broker_app_check({"profile_id": profile["id"], "metric": "securities", "currency": "USD", "amount": "0", "as_of": "2026-01-01T00:00:00+09:00"})
+                result = app.portfolio_data()
+            snap = result["accounts"][0]
+            self.assertEqual(snap["cash"]["USD"]["amount"], "12.5")
+            self.assertIsNone(snap["securities"]["USD"]["observed"])
+            self.assertEqual(snap["app_checks"][0]["status"], "unavailable")
+            self.assertEqual(result["totals"]["status"], "partial")
+            self.assertTrue(any(g["level"] == "owner" and g["key"] == "family one" for g in result["groups"]))
+
+    def test_duplicate_manual_account_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            os.environ["JIA_LAB_HOME"] = temp
+            import importlib
+            import app
+            importlib.reload(app)
+            values = {}
+            def fake_keychain(action, profile_id, field, value=None):
+                if action == "set": values[(profile_id, field)] = value
+                return values.get((profile_id, field), "")
+            data = {"label": "first", "owner_label": "family one", "broker": "samsung", "relation": "family", "environment": "real", "account": "1234-5678"}
+            with patch.object(app, "keychain", fake_keychain):
+                app.add_profile(data)
+                with self.assertRaisesRegex(lab.LabError, "이미 등록"):
+                    app.add_profile(dict(data, label="second"))
+
     def test_profile_saves_metadata_and_keychain_fields_separately(self):
         with tempfile.TemporaryDirectory() as temp:
             os.environ["JIA_LAB_HOME"] = temp
@@ -134,7 +178,7 @@ class AppTests(unittest.TestCase):
                 if action == "set": saved[field] = value
                 return saved.get(field, "")
             with patch.object(app, "keychain", fake_keychain):
-                result = app.add_profile({"label": "family", "broker": "samsung", "relation": "family", "environment": "real", "account": "1234-5678"})
+                result = app.add_profile({"label": "family", "owner_label": "family one", "broker": "samsung", "relation": "family", "environment": "real", "account": "1234-5678"})
                 profile = next(x for x in app.all_profiles() if x["id"] == result["id"])
                 checked = app.check_profile({"id": result["id"], "check": "account"})
             self.assertEqual(result["mode"], "manual")
@@ -149,7 +193,7 @@ class AppTests(unittest.TestCase):
             import app
             importlib.reload(app)
             with patch.object(app, "keychain", return_value=None):
-                profile = app.add_profile({"label": "manual", "broker": "samsung", "relation": "family", "environment": "real", "account": "1234-5678"})
+                profile = app.add_profile({"label": "manual", "owner_label": "family one", "broker": "samsung", "relation": "family", "environment": "real", "account": "1234-5678"})
             base = {"profile_id": profile["id"], "trade_date": "2026-01-01", "symbol": "005930", "currency": "KRW", "fee": "0"}
             app.add_trade(dict(base, side="BUY", quantity="10", price="100"))
             with self.assertRaises(lab.LabError):

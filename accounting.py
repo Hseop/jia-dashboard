@@ -95,7 +95,7 @@ def _first_object(value):
     return None
 
 
-def kis_snapshot(profile_id, balances, at=None):
+def kis_snapshot(profile_id, balances, margin=None, at=None):
     domestic = balances.get("domestic") if isinstance(balances, dict) else None
     us = balances.get("us") if isinstance(balances, dict) else None
     if not isinstance(domestic, dict) or not isinstance(us, dict):
@@ -132,6 +132,14 @@ def kis_snapshot(profile_id, balances, at=None):
     summary = _first_object(domestic.get("output2"))
     if summary is None: raise ValueError("KIS domestic output2 summary missing")
     krw_cash = amount(summary.get("dnca_tot_amt"))
+    usd_row = None
+    if isinstance(margin, dict) and isinstance(margin.get("output"), list):
+        matching = [row for row in margin["output"] if isinstance(row, dict) and row.get("crcy_cd") == "USD" and row.get("natn_name") == "미국"]
+        if len(matching) > 1: raise ValueError("KIS USD deposit row is ambiguous")
+        usd_row = matching[0] if matching else None
+    usd_cash = amount(usd_row.get("frcr_dncl_amt1")) if usd_row else None
+    usd_fx = amount(usd_row.get("bass_exrt")) if usd_row else None
+    if usd_fx is not None and usd_fx <= 0: usd_fx = None
     krw_reported = summary.get("scts_evlu_amt") or summary.get("evlu_amt_smtl_amt")
     securities = {"KRW": _summary(rows, "KRW", krw_reported), "USD": _summary(rows, "USD")}
     broker_total = text(amount(summary.get("tot_evlu_amt")))
@@ -143,12 +151,18 @@ def kis_snapshot(profile_id, balances, at=None):
             "positions": rows, "securities": securities,
             "cash": {"KRW": {"amount": text(krw_cash), "status": "reported" if krw_cash is not None else "unavailable",
                              "source": "inquire-balance.output2[0].dnca_tot_amt", "as_of": at},
-                     "USD": {"amount": None, "status": "unavailable"}},
-            "buying_power": {"KRW": {"amount": None}, "USD": {"amount": None}},
+                     "USD": {"amount": text(usd_cash), "status": "reported" if usd_cash is not None else "unavailable",
+                             "source": "foreign-margin.output[US,USD].frcr_dncl_amt1", "as_of": at}},
+            "buying_power": {"KRW": {"amount": None}, "USD": {"amount": text(amount(usd_row.get("frcr_ord_psbl_amt1"))) if usd_row else None,
+                                                                "source": "foreign-margin.output[US,USD].frcr_ord_psbl_amt1"}},
             "broker_total": {"KRW": broker_total, "USD": None}, "account_reconciliation": equity_check,
             "unsettled": {"KRW": {"next_day": text(amount(summary.get("nxdy_excc_amt"))),
-                                   "receivable_settlement": text(amount(summary.get("prvs_rcdl_excc_amt")))}, "USD": None},
-            "missing": ["USD cash", "US securities summary", "quote timestamps"],
+                                   "receivable_settlement": text(amount(summary.get("prvs_rcdl_excc_amt")))},
+                          "USD": {"buy": text(amount(usd_row.get("ustl_buy_amt"))) if usd_row else None,
+                                  "sell": text(amount(usd_row.get("ustl_sll_amt"))) if usd_row else None,
+                                  "receivable": text(amount(usd_row.get("frcr_rcvb_amt"))) if usd_row else None}},
+            "fx": {"rate": text(usd_fx), "source": "foreign-margin.output[US,USD].bass_exrt", "as_of": at},
+            "missing": (["USD cash"] if usd_cash is None else []) + ["US securities summary", "quote timestamps"],
             "status": "partial"}
 
 
@@ -175,3 +189,32 @@ def aggregate(snapshots, rate=None):
             "equity_krw": converted_equity, "observed_securities_krw": observed_krw,
             "status": "complete" if complete_equity and fx is not None and not missing else "partial",
             "missing": missing, "fx_rate": text(fx)}
+
+
+def compare_broker_app(snapshot, metric, currency, broker_app_amount, app_as_of):
+    if metric == "securities":
+        observed = amount(snapshot["securities"][currency]["observed"])
+    else:
+        observed = amount(snapshot["broker_total"].get(currency)) if snapshot["source"] == "api" else None
+        if snapshot["source"] == "manual":
+            stock = amount(snapshot["securities"][currency]["observed"])
+            cash = amount(snapshot["cash"][currency].get("amount"))
+            observed = stock + cash if stock is not None and cash is not None else None
+    stated = amount(broker_app_amount)
+    try:
+        gap = abs((datetime.fromisoformat(snapshot["as_of"]) - datetime.fromisoformat(app_as_of)).total_seconds())
+        if snapshot["source"] == "manual":
+            timestamps = [row.get("quote_as_of") for row in snapshot["positions"] if row["currency"] == currency]
+            if metric == "account_total": timestamps.append(snapshot["cash"][currency].get("as_of"))
+            if not timestamps or any(not value for value in timestamps):
+                gap = None
+            else:
+                gap = max(abs((datetime.fromisoformat(str(value).replace("Z", "+00:00")) -
+                               datetime.fromisoformat(app_as_of)).total_seconds()) for value in timestamps)
+    except (TypeError, ValueError):
+        gap = None
+    difference = observed - stated if observed is not None and stated is not None else None
+    tolerance = Decimal("1") if currency == "KRW" else Decimal("0.01")
+    status = "stale" if snapshot.get("stale") else "unavailable" if difference is None else "time_gap" if gap is None or gap > 60 else "match" if abs(difference) <= tolerance else "mismatch"
+    return {"metric": metric, "currency": currency, "entered": text(stated), "observed": text(observed),
+            "difference": text(difference), "as_of": app_as_of, "gap_seconds": gap, "status": status}

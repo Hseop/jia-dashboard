@@ -29,7 +29,9 @@ python3 app.py
 
 수동 계좌를 등록한 뒤 **수동 매매내역 입력**에서 매수·매도를 기록합니다. 매매일, 종목코드, 통화, 수량, 주당 가격, 수수료를 이 Mac의 SQLite DB에 저장합니다. 기존 보유분은 최초 매수 내역을 입력해야 보유 수량이 맞습니다. 같은 날짜의 거래는 입력 순서로 처리하며, 당시 보유 수량보다 많은 매도는 저장하지 않습니다. 잘못 입력한 거래는 삭제할 수 있으나, 뒤의 매매를 무효하게 만드는 삭제는 거부됩니다.
 
-**통합 포트폴리오 → 새로고침**은 API 계좌의 잔고를 증권사에서 그때 조회하고, 수동 계좌는 로컬 매매내역으로 수량과 평균 취득원가를 계산합니다. 연결된 토스증권 API 키가 있으면 수동 종목의 현재가도 조회합니다. API 원본 응답과 토큰은 DB에 저장하지 않습니다. 정리된 최신 계좌 잔고는 로컬 DB에 보관하며, 재조회에 실패하면 지난 결과로 표시하고 현재 합계에서 제외합니다. 계좌별 종목 평가액과 증권사 요약값을 같은 응답에서 검산합니다. 한투 국내 계좌 총액은 정산 기준 금액과 종목 평가액의 합으로 별도 검산합니다. KRW와 USD는 따로 표시하고, 현금이 미확인인 계좌와 수동 계좌는 전체 순자산으로 확정하지 않습니다. 토스 `cashBuyingPower`는 매수가능금액이므로 예수금으로 더하지 않습니다. 수동 계좌의 현금·배당·입출금·주식분할·세금과 확정 손익은 아직 반영하지 않습니다.
+수동 계좌의 원화·달러 예수금은 **수동 계좌 현금 잔고**에서 실제 확인한 금액과 시각을 입력합니다. 미입력 통화는 0이 아니라 미확인입니다. **증권사 앱 금액 대조**에는 종목 평가액 또는 계좌 총평가액과 그 기준 시각을 입력합니다. API/수동 계산에 같은 항목이 있고 기준 시각 차이가 1분 이내일 때만 일치·불일치로 판정합니다. 토스 API에는 계좌 총평가액 필드가 없어 해당 대조는 비교 불가로 표시합니다.
+
+**통합 포트폴리오 → 새로고침**은 API 계좌의 잔고를 증권사에서 그때 조회하고, 수동 계좌는 로컬 매매내역으로 수량과 평균 취득원가를 계산합니다. 연결된 토스증권 API 키가 있으면 수동 종목의 현재가도 조회합니다. API 원본 응답과 토큰은 DB에 저장하지 않습니다. 정리된 최신 계좌 잔고는 로컬 DB에 보관하며, 재조회에 실패하면 지난 결과로 표시하고 현재 합계에서 제외합니다. 계좌별 종목 평가액과 증권사 요약값을 같은 응답에서 검산합니다. 한투 국내 계좌 총액은 정산 기준 금액과 종목 평가액의 합으로 별도 검산합니다. 계좌·명의자·증권사별 집계를 각각 표시합니다. KRW와 USD는 따로 계산하며, 미확인 항목이 있는 현재 합계는 전체 순자산으로 확정하지 않습니다. 토스 `cashBuyingPower`와 한투 주문가능금액·미결제금액은 예수금에 더하지 않습니다. 수동 계좌의 배당·입출금·주식분할·세금과 확정 손익은 아직 반영하지 않습니다.
 
 ## 검사 범위와 제한
 
@@ -38,9 +40,9 @@ python3 app.py
 | 인증 | OAuth2 Client Credentials | OAuth2 tokenP |
 | 계좌 식별 | 계좌 목록 | 입력 계좌 국내 잔고 조회 |
 | 보유종목 | 국내·미국 통합 holdings | 국내 잔고 + 미국 잔고 |
-| 예수금 | KRW·USD 매수가능금액만 제공 확인. 예수금/계좌 총액은 미확인 | 국내 `dnca_tot_amt` 확인. 미국 외화 예수금은 별도 확인 필요 |
+| 예수금 | KRW·USD 매수가능금액만 제공 확인. 예수금/계좌 총액은 미확인 | 국내 `dnca_tot_amt`, 미국 `foreign-margin.frcr_dncl_amt1` 확인. 미결제/주문가능금액은 별도 필드 |
 | 국내/미국 현재가 | prices | 국내 inquire-price / 미국 price |
-| 환율 | USD/KRW 참고 환율 | 정확한 환율 종목코드 확인 전 대기 |
+| 환율 | USD/KRW 참고 환율 | `intgr-margin.usd_frst_bltn_exrt` 양수 확인. `foreign-margin.bass_exrt`는 현재 실조회에서 0이라 환산에 미사용 |
 | 주문/체결 | 종료 주문 목록 | 국내 일별 주문체결, 최근 7일 |
 | 거래 내역 | 거래 내역 | 해외 주문체결, 최근 7일. 입출금·배당 전체 내역은 미구현 |
 
@@ -63,6 +65,7 @@ tailscale serve 8765
 - [한국투자증권 오픈 API 약관 개정 안내](https://securities.koreainvestment.com/main/customer/notice/Notice.jsp?cmd=TF04ga000002&num=44503), [한국투자증권 약관 전문](https://file.koreainvestment.com/updata/namo/09101613%EC%98%A4%ED%94%88API%EC%84%9C%EB%B9%84%EC%8A%A4%EC%9D%B4%EC%9A%A9%EC%95%BD%EA%B4%80_%EC%A0%84%EB%AC%B8.pdf): 제휴 이용기관 사용자용 약관은 본인 명의 계좌를 전제로 합니다. 가족 키를 공유해도 되는지 일반 허용으로 읽지 않았습니다.
 - [Tailscale Serve 문서](https://tailscale.com/docs/features/tailscale-serve): tailnet 전용 HTTPS 접근.
 - [토스증권 Account 명세](https://openapi.tossinvest.com/openapi-docs/latest/openapi.json): 현재 종합매매 계좌만 목록 반환. RIA 유형은 스키마에 정의돼 있으나 현재 목록에서는 노출되지 않습니다.
+- [한국투자증권 해외증거금 필드 매핑](https://github.com/koreainvestment/open-trading-api/blob/main/examples_llm/overseas_stock/foreign_margin/chk_foreign_margin.py), [통합증거금 환율 필드 매핑](https://github.com/koreainvestment/open-trading-api/blob/main/examples_llm/domestic_stock/intgr_margin/chk_intgr_margin.py): USD 예수금·미결제 매수/매도·기준환율·주문가능금액을 별도로 해석합니다.
 
 ## 테스트
 

@@ -17,6 +17,14 @@ CHECKS = ("auth", "account", "holdings", "cash", "kr_price", "us_price", "fx", "
 _TOKENS = {}
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+
+
 class LabError(Exception):
     pass
 
@@ -34,7 +42,7 @@ def request(method, base, path, headers=None, params=None, form=None, body=None)
     req = urllib.request.Request(url, data=payload, headers=headers or {}, method=method)
     for attempt in range(3):
         try:
-            with urllib.request.urlopen(req, timeout=15) as response:
+            with OPENER.open(req, timeout=15) as response:
                 raw = response.read(2_000_000)
                 return response.status, dict(response.headers), json.loads(raw)
         except urllib.error.HTTPError as exc:
@@ -178,7 +186,8 @@ def _kis(profile, secret, check, symbol, pages):
         tr_id = "TTTS3035R" if real else "VTTS3035R"
         params = dict(shared, PDNO="%" if real else "", ORD_STRT_DT=start, ORD_END_DT=end, SLL_BUY_DVSN="00", CCLD_NCCS_DVSN="00", OVRS_EXCG_CD="%" if real else "", SORT_SQN="DS", ORD_DT="", ORD_GNO_BRNO="", ODNO="", CTX_AREA_NK200="", CTX_AREA_FK200="")
     elif check == "fx":
-        raise LabError("KIS 환율 단독 조회는 정확한 종목코드 확인 전이라 대기 중입니다")
+        data = kis_integrated_margin(profile, secret)
+        return [data], "GET /uapi/domestic-stock/v1/trading/intgr-margin", 1
     else: raise LabError("지원하지 않는 조회")
     items = []
     for _ in range(pages):
@@ -223,6 +232,43 @@ def _kis(profile, secret, check, symbol, pages):
         items = [{"domestic": domestic, "us": us_data}]
         path += " + " + us_path
     return items, "GET " + path, len(items)
+
+
+def kis_foreign_margin(profile, secret):
+    """Read currency-specific KIS deposits, unsettled amounts and reference FX."""
+    if profile["environment"] != "real":
+        raise LabError("해외증거금 통화별조회는 실전 계좌에서만 검증했습니다")
+    account = secret.get("account", "")
+    if not re.fullmatch(r"\d{8}-\d{2}", account):
+        raise LabError("한국투자증권 계좌 형식 오류")
+    cano, product = account.split("-")
+    token = token_for("kis", "real", secret["key"], secret["secret"])["access_token"]
+    headers = {"authorization": "Bearer " + token, "appkey": secret["key"],
+               "appsecret": secret["secret"], "custtype": "P", "tr_id": "TTTC2101R"}
+    _, _, data = request("GET", KIS["real"], "/uapi/overseas-stock/v1/trading/foreign-margin",
+                         headers, {"CANO": cano, "ACNT_PRDT_CD": product})
+    if data.get("rt_cd") != "0" or not isinstance(data.get("output"), list):
+        raise LabError("해외증거금 통화별조회 응답 오류")
+    return data
+
+
+def kis_integrated_margin(profile, secret):
+    if profile["environment"] != "real":
+        raise LabError("통합증거금 현황은 실전 계좌에서만 검증했습니다")
+    account = secret.get("account", "")
+    if not re.fullmatch(r"\d{8}-\d{2}", account):
+        raise LabError("한국투자증권 계좌 형식 오류")
+    cano, product = account.split("-")
+    token = token_for("kis", "real", secret["key"], secret["secret"])["access_token"]
+    headers = {"authorization": "Bearer " + token, "appkey": secret["key"],
+               "appsecret": secret["secret"], "custtype": "P", "tr_id": "TTTC0869R"}
+    _, _, data = request("GET", KIS["real"], "/uapi/domestic-stock/v1/trading/intgr-margin",
+                         headers, {"CANO": cano, "ACNT_PRDT_CD": product,
+                                   "CMA_EVLU_AMT_ICLD_YN": "N", "WCRC_FRCR_DVSN_CD": "01",
+                                   "FWEX_CTRT_FRCR_DVSN_CD": "01"})
+    if data.get("rt_cd") != "0" or not isinstance(data.get("output"), dict):
+        raise LabError("통합증거금 현황 응답 오류")
+    return data
 
 
 def run_check(profile, secret, check, symbol="", pages=1):
