@@ -138,7 +138,10 @@ def kis_balance(headers, account, overseas=False):
         if str(data.get("rt_cd")) != "0":
             raise ProbeError("Broker returned unsuccessful status")
         show_schema(("US" if overseas else "KR") + " balance page " + str(page + 1), data)
-        positions.extend(items(data.get("output1")))
+        page_rows = data.get("output1")
+        if overseas and isinstance(page_rows, dict) and page_rows:
+            page_rows = [page_rows]
+        positions.extend(items(page_rows))
         summaries.append(data.get("output2"))
         continuation = response_headers.get("tr_cont", "")
         if continuation not in ("M", "F"):
@@ -196,6 +199,7 @@ def run(show):
     print("Register only accounts you are authorized to access under broker terms.")
     print("Toss token issuance invalidates the client's previous token; avoid concurrent apps.")
     all_positions, seen_accounts, seen_clients = [], set(), set()
+    kis_sessions = {}
     requested, success, failures = 0, 0, 0
     fx = None
     while True:
@@ -280,17 +284,16 @@ def run(show):
                 continue
             seen_accounts.add(account_id)
             key = secret("KIS App Key: ")
-            key_id = ("k", key)
-            if key_id in seen_clients:
-                print("Repeated KIS key not supported in this initial probe; excluded.")
-                failures += 1
-                continue
-            seen_clients.add(key_id)
-            h = safe_probe("KIS auth", lambda: kis_token(key, secret("App Secret: ")))
+            h = kis_sessions.get(key)
             if h is None:
-                failures += 1
-                continue
-            print("KIS auth OK")
+                h = safe_probe("KIS auth", lambda: kis_token(key, secret("App Secret: ")))
+                if h is None:
+                    failures += 1
+                    continue
+                kis_sessions[key] = h
+                print("KIS auth OK")
+            else:
+                print("Reusing this KIS session; account authorization still checked by API.")
             completed = []
             for overseas in (False, True):
                 label = "KIS " + owner + (" US" if overseas else " KR")
