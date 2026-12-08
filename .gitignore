@@ -1,0 +1,24 @@
+# Credentials and financial data must never be committed
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.token
+*.db
+*.sqlite*
+*.log
+*.csv
+*.xlsx
+*.json
+*.jsonl
+*.yaml
+*.yml
+!.github/workflows/*.yml
+data/
+secrets/
+credentials/
+reports/
+__pycache__/
+.venv/
+.DS_Store
