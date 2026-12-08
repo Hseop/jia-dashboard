@@ -1,6 +1,8 @@
 import os
+import io
 import tempfile
 import unittest
+import urllib.error
 from unittest.mock import patch
 
 import lab
@@ -26,6 +28,36 @@ class LabTests(unittest.TestCase):
             lab.token_for("toss", "real", "cache-test-key", "cache-test-secret")
         self.assertEqual(calls, ["/oauth2/token"])
         self.assertNotIn("cache-test-secret", str(stored.keys()))
+
+    def test_revoked_token_retries_read_only_get_once_with_fresh_token(self):
+        headers = {"Authorization": "Bearer expired"}
+        with patch.object(lab, "request", side_effect=[lab.LabError("증권사 HTTP 오류: 401"), (200, {}, {"ok": True})]) as send, patch.object(lab, "token_for", return_value={"access_token": "renewed"}) as renew:
+            response = lab.authorized_get("toss", "real", "fake-key", "fake-secret", lab.TOSS, "/api/v1/accounts", headers)
+        self.assertEqual(response[2], {"ok": True})
+        self.assertEqual(send.call_count, 2)
+        renew.assert_called_once_with("toss", "real", "fake-key", "fake-secret", force=True)
+        self.assertEqual(headers["Authorization"], "Bearer renewed")
+
+    def test_non_auth_broker_error_is_not_retried_as_token_failure(self):
+        with patch.object(lab, "request", side_effect=lab.LabError("증권사 HTTP 오류: 429")) as send, patch.object(lab, "token_for") as renew:
+            with self.assertRaises(lab.LabError):
+                lab.authorized_get("toss", "real", "fake-key", "fake-secret", lab.TOSS, "/api/v1/accounts", {})
+        send.assert_called_once()
+        renew.assert_not_called()
+
+    def test_read_only_rate_limit_retries_with_bounded_delay(self):
+        class Response:
+            status = 200
+            headers = {}
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def read(self, _): return b'{"result":{}}'
+        limited = urllib.error.HTTPError("https://example.invalid", 429, "limited", {"Retry-After": "20"}, io.BytesIO(b'{}'))
+        with patch.object(lab.OPENER, "open", side_effect=[limited, Response()]) as send, patch.object(lab.time, "sleep") as pause:
+            result = lab.request("GET", lab.TOSS, "/api/v1/accounts")
+        self.assertEqual(result[0], 200)
+        self.assertEqual(send.call_count, 2)
+        pause.assert_called_once_with(5)
 
     def test_missing_key_is_explicitly_pending(self):
         result = lab.run_check({"broker": "toss"}, {"key": "", "secret": ""}, "auth")
@@ -105,7 +137,8 @@ class AppTests(unittest.TestCase):
                 app.save_broker_app_check({"profile_id": profile["id"], "metric": "securities", "currency": "USD", "amount": "0", "as_of": "2026-01-01T00:00:00+09:00"})
                 result = app.portfolio_data()
             snap = result["accounts"][0]
-            self.assertEqual(snap["cash"]["USD"]["amount"], "12.5")
+            self.assertIsNone(snap["cash"]["USD"]["amount"])
+            self.assertEqual(snap["cash"]["USD"]["status"], "needs_confirmation")
             self.assertIsNone(snap["securities"]["USD"]["observed"])
             self.assertEqual(snap["app_checks"][0]["status"], "unavailable")
             self.assertEqual(result["totals"]["status"], "partial")
@@ -159,7 +192,7 @@ class AppTests(unittest.TestCase):
                 if action == "set": saved[field] = value
                 return "test-value"
             response = (200, {}, {"result": [{"accountSeq": 7, "accountNo": "12345678901", "accountType": "BROKERAGE"}]})
-            with patch.object(app, "keychain", fake_keychain), patch.object(app, "token_for", return_value={"access_token": "test-token"}), patch.object(app, "request", return_value=response):
+            with patch.object(app, "keychain", fake_keychain), patch.object(app, "token_for", return_value={"access_token": "test-token"}), patch.object(app, "authorized_get", return_value=response):
                 accounts = app.toss_accounts("profile")
                 self.assertNotIn("12345678901", str(accounts))
                 self.assertEqual(accounts[0]["accountSeq"], 7)

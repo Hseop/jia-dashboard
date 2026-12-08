@@ -1,7 +1,7 @@
 """Local portfolio positions. Broker snapshots are fetched on demand, never persisted."""
 from decimal import Decimal, InvalidOperation
 
-from lab import LabError, TOSS, request, token_for, _kis
+from lab import LabError, TOSS, authorized_get, token_for, _kis
 from accounting import received_at
 
 
@@ -82,7 +82,7 @@ def add_manual_quotes(positions, profiles, secrets):
         try:
             credentials = secrets[toss["id"]]
             token = token_for("toss", "real", credentials["key"], credentials["secret"])["access_token"]
-            _, _, data = request("GET", TOSS, "/api/v1/prices", {"Authorization": "Bearer " + token}, {"symbols": ",".join(symbols[:200])})
+            _, _, data = authorized_get("toss", "real", credentials["key"], credentials["secret"], TOSS, "/api/v1/prices", {"Authorization": "Bearer " + token}, {"symbols": ",".join(symbols[:200])})
             quotes = {x.get("symbol"): x for x in data.get("result", []) if isinstance(x, dict)}
             for row in manual:
                 quote = quotes.get(row["symbol"])

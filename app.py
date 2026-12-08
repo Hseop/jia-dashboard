@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
-from lab import LabError, run_check, CHECKS, token_for, request, TOSS, kis_foreign_margin, kis_integrated_margin
+from lab import LabError, run_check, CHECKS, token_for, authorized_get, TOSS, kis_foreign_margin, kis_integrated_margin
 from keychain import keychain as mac_keychain
 from portfolio import manual_positions, add_manual_quotes, dec, number
 from accounting import aggregate, amount, kis_snapshot, received_at, text, toss_snapshot, _summary, _equity_check, compare_broker_app
@@ -231,7 +231,7 @@ def toss_accounts(profile_id):
     secret = keychain("get", profile_id, "secret")
     if not key or not secret: raise LabError("API 키와 시크릿이 필요합니다")
     token = token_for("toss", "real", key, secret)["access_token"]
-    _, _, response = request("GET", TOSS, "/api/v1/accounts", {"Authorization": "Bearer " + token})
+    _, _, response = authorized_get("toss", "real", key, secret, TOSS, "/api/v1/accounts", {"Authorization": "Bearer " + token})
     result = response.get("result", [])
     if not isinstance(result, list): raise LabError("계좌 목록 응답 형식 오류")
     accounts = []
@@ -277,6 +277,14 @@ def _client_as_of(value):
     if parsed > dt.datetime.now(dt.timezone.utc) + dt.timedelta(minutes=1):
         raise LabError("미래 기준 시각은 입력할 수 없습니다")
     return parsed.isoformat(timespec="seconds")
+
+
+def recent_manual_input(value, hours=24):
+    try:
+        at = dt.datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        return at.tzinfo is not None and dt.datetime.now(dt.timezone.utc) - at <= dt.timedelta(hours=hours)
+    except (TypeError, ValueError, OverflowError):
+        return False
 
 
 def save_manual_cash(data):
@@ -347,6 +355,30 @@ def all_manual_holdings():
         holdings = [dict(row) for row in db.execute("SELECT * FROM manual_holdings ORDER BY profile_id,currency,symbol")]
         confirmed = {row["profile_id"]: row["as_of"] for row in db.execute("SELECT * FROM manual_confirmed")}
     return {"holdings": holdings, "confirmed": confirmed}
+
+
+def toss_cash_activity(transactions, currency, cash_as_of):
+    """A manual cash figure is usable only if the latest broker activity does not supersede it."""
+    result = transactions.get("result") if isinstance(transactions, dict) else None
+    if not isinstance(result, dict) or not isinstance(result.get("transactions"), list):
+        raise ValueError("Toss transactions response missing result.transactions")
+    at = dt.datetime.fromisoformat(cash_as_of)
+    if at.tzinfo is None: raise ValueError("manual cash time is timezone-naive")
+    changes_cash = {"BUY", "SELL", "DEPOSIT", "WITHDRAWAL", "EXCHANGE_IN", "EXCHANGE_OUT", "DIVIDEND", "INTEREST", "FEE"}
+    for item in result["transactions"]:
+        if not isinstance(item, dict): raise ValueError("Toss transaction is not an object")
+        kind = item.get("transactionType")
+        if kind in ("SECURITIES_TRANSFER_IN", "SECURITIES_TRANSFER_OUT"): continue
+        if kind not in changes_cash: raise ValueError("unknown Toss cash activity")
+        if item.get("currency") not in (currency,):
+            if item.get("currency") in ("KRW", "USD"): continue
+            return "unknown_currency"
+        timestamp = item.get("transactionTime")
+        if not timestamp: return "unsettled_or_undated"
+        when = dt.datetime.fromisoformat(str(timestamp).replace("Z", "+00:00"))
+        if when.tzinfo is None: raise ValueError("transaction time is timezone-naive")
+        if when > at: return "newer_activity"
+    return "current"
 
 
 def save_broker_app_check(data):
@@ -476,7 +508,7 @@ def portfolio_data():
     with connect() as db:
         holding_rows = [dict(row) for row in db.execute("SELECT * FROM manual_holdings")]
         cash_rows_all = [dict(row) for row in db.execute("SELECT * FROM manual_cash")]
-        manual_confirmed = {row[0] for row in db.execute("SELECT profile_id FROM manual_confirmed")}
+        manual_confirmed = {row[0]: row[1] for row in db.execute("SELECT profile_id,as_of FROM manual_confirmed")}
     for row in holding_rows:
         quantity, average = amount(row["quantity"]), amount(row["average_price"])
         positions.append({"profile_id": row["profile_id"], "symbol": row["symbol"], "currency": row["currency"],
@@ -488,9 +520,24 @@ def portfolio_data():
         cash_by_profile.setdefault(row["profile_id"], {})[row["currency"]] = row
     for snap in snapshots:
         if snap["broker"] != "toss" or snap["source"] != "api": continue
+        activity = None
+        if cash_by_profile.get(snap["profile_id"]):
+            try:
+                activity = _toss(next(p for p in profiles if p["id"] == snap["profile_id"]),
+                                 secrets_by_id[snap["profile_id"]], "transactions", "", 1)[0][0]
+            except (LabError, KeyError, IndexError):
+                errors.append({"profile_id": snap["profile_id"], "message": "수동 예수금 이후 거래 확인 실패"})
         for currency, row in cash_by_profile.get(snap["profile_id"], {}).items():
-            snap["cash"][currency] = {"amount": row["amount"], "status": "entered", "source": "manual_cash", "as_of": row["as_of"]}
-        snap["missing"] = [entry for entry in snap["missing"] if not (entry in ("KRW cash", "USD cash") and entry[:3] in cash_by_profile.get(snap["profile_id"], {}))]
+            try:
+                freshness = toss_cash_activity(activity, currency, row["as_of"]) if activity is not None else "unverified"
+            except (ValueError, TypeError):
+                freshness = "unverified"
+            if freshness == "current":
+                snap["cash"][currency] = {"amount": row["amount"], "status": "entered", "source": "manual_cash", "as_of": row["as_of"]}
+            else:
+                snap["cash"][currency] = {"amount": None, "status": "needs_confirmation", "source": "manual_cash", "as_of": row["as_of"]}
+                errors.append({"profile_id": snap["profile_id"], "message": currency + " 예수금 재확인 필요"})
+        snap["missing"] = [entry for entry in snap["missing"] if not (entry in ("KRW cash", "USD cash") and snap["cash"][entry[:3]].get("amount") is not None)]
         for currency in ("KRW", "USD"):
             snap["account_reconciliation"][currency] = _equity_check(snap["securities"][currency]["observed"], snap["cash"][currency].get("amount"), None, currency)
         if all(snap["cash"][c].get("amount") is not None and snap["securities"][c]["observed"] is not None for c in ("KRW", "USD")):
@@ -506,24 +553,30 @@ def portfolio_data():
         if profile["mode"] != "manual": continue
         rows = [row for row in positions if row["profile_id"] == profile["id"]]
         at = received_at()
+        stale_holdings = any(not recent_manual_input(row.get("input_as_of")) for row in rows if row.get("input_as_of") and "T" in row["input_as_of"])
         for row in rows:
             row["as_of"] = at
+            if row.get("input_as_of") and "T" in row["input_as_of"] and not recent_manual_input(row["input_as_of"]):
+                row["market_value"] = None
+                row["balance_status"] = "needs_confirmation"
             row["unrealized_pl"] = text(amount(row["market_value"]) - amount(row["cost"])) if row.get("market_value") is not None else None
         cash_rows = cash_by_profile.get(profile["id"], {})
-        confirmed = profile["id"] in manual_confirmed
+        confirmed = profile["id"] in manual_confirmed and recent_manual_input(manual_confirmed[profile["id"]])
+        fresh_cash = {c: c in cash_rows and recent_manual_input(cash_rows[c]["as_of"]) for c in ("KRW", "USD")}
         securities = {c: _summary(rows, c) if confirmed or any(r["currency"] == c for r in rows) else
                       {"observed": None, "broker_reported": None, "difference": None, "status": "unverified"} for c in ("KRW", "USD")}
         snapshots.append({"profile_id": profile["id"], "broker": profile["broker"], "source": "manual", "as_of": at,
                           "positions": rows, "securities": securities,
-                          "cash": {c: {"amount": cash_rows[c]["amount"] if c in cash_rows else None,
-                                       "status": "entered" if c in cash_rows else "unavailable",
+                          "cash": {c: {"amount": cash_rows[c]["amount"] if fresh_cash[c] else None,
+                                       "status": "entered" if fresh_cash[c] else "needs_confirmation" if c in cash_rows else "unavailable",
                                        "source": "manual_cash", "as_of": cash_rows[c]["as_of"] if c in cash_rows else None} for c in ("KRW", "USD")},
                           "buying_power": {c: {"amount": None} for c in ("KRW", "USD")},
                           "broker_total": {"KRW": None, "USD": None},
                           "account_reconciliation": {c: _equity_check(None, None, None, c) for c in ("KRW", "USD")},
                           "missing": ([] if confirmed else ["manual holdings completeness"]) +
-                                     [c + " cash" for c in ("KRW", "USD") if c not in cash_rows],
-                          "status": "calculated" if confirmed and all(securities[c]["observed"] is not None for c in ("KRW", "USD")) else "partial"})
+                                     (["manual holdings refresh"] if stale_holdings else []) +
+                                     [c + " cash" for c in ("KRW", "USD") if not fresh_cash[c]],
+                          "status": "calculated" if confirmed and not stale_holdings and all(fresh_cash.values()) and all(securities[c]["observed"] is not None for c in ("KRW", "USD")) else "partial"})
     with connect() as db:
         app_checks = [dict(row) for row in db.execute("SELECT * FROM broker_app_checks")]
     for snap in snapshots:
@@ -543,7 +596,7 @@ def portfolio_data():
                 if parsed is not None and parsed > 0 and valid_until is not None and valid_until.tzinfo is not None and valid_until >= dt.datetime.now(dt.timezone.utc):
                     fx = text(parsed)
                     fx_meta = {"source": "Toss reference midRate", "valid_from": rate.get("validFrom"),
-                               "valid_until": expiry, "rate": fx}
+                               "valid_until": expiry, "received_at": received_at(), "rate": fx}
                 else:
                     errors.append({"profile_id": "", "message": "토스 참고 환율 만료 또는 형식 오류"})
         except (LabError, ValueError, AttributeError):

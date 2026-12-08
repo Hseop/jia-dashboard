@@ -63,6 +63,7 @@ class PortfolioIntegrationTests(unittest.TestCase):
             if check == "holdings":
                 data = {"result": {"items": [{"currency": "KRW", "symbol": "005930", "quantity": "2", "marketValue": {"amount": "200"}, "profitLoss": {"amount": "20"}}], "marketValue": {"amount": {"krw": "200", "usd": "0"}}}}
             elif check == "cash": data = {"KRW": {"result": {"currency": "KRW", "cashBuyingPower": "999"}}, "USD": {"result": {"currency": "USD", "cashBuyingPower": "888"}}}
+            elif check == "transactions": data = {"result": {"transactions": [], "hasNext": False}}
             else: raise LabError("reference FX unavailable")
             return [data], None, None
 
@@ -73,11 +74,35 @@ class PortfolioIntegrationTests(unittest.TestCase):
         self.assertEqual(snap["buying_power"]["KRW"]["amount"], "999")
         self.assertEqual(snap["securities"]["KRW"]["observed"], "200")
         self.assertEqual(result["totals"]["unrealized_pl"]["KRW"], "20")
+        def changed_toss(profile, credentials, check, symbol, pages):
+            if check == "transactions":
+                return [{"result": {"transactions": [{"transactionType": "EXCHANGE_OUT", "currency": "KRW", "transactionTime": "2026-01-01T12:01:00+09:00"}]}}], None, None
+            return fake_toss(profile, credentials, check, symbol, pages)
+        with patch.object(app, "_toss", changed_toss):
+            changed = app.portfolio_data()
+        self.assertIsNone(changed["accounts"][0]["cash"]["KRW"]["amount"])
+        self.assertEqual(changed["accounts"][0]["cash"]["KRW"]["status"], "needs_confirmation")
+        self.assertEqual(changed["accounts"][0]["cash"]["USD"]["amount"], "5")
         with patch.object(app, "_toss", side_effect=LabError("private broker error")):
             failed = app.portfolio_data()
         self.assertTrue(failed["accounts"][0]["stale"])
         self.assertIsNone(failed["totals"]["equity_krw"])
         self.assertNotIn("private broker error", str(failed))
+
+    def test_toss_manual_cash_is_excluded_after_new_activity_or_unknown_activity(self):
+        at = "2026-01-01T03:00:00+00:00"
+        later = {"result": {"transactions": [{"transactionType": "EXCHANGE_OUT", "currency": "KRW", "transactionTime": "2026-01-01T03:01:00Z"}]}}
+        self.assertEqual(app.toss_cash_activity(later, "KRW", at), "newer_activity")
+        self.assertEqual(app.toss_cash_activity(later, "USD", at), "current")
+        pending = {"result": {"transactions": [{"transactionType": "BUY", "currency": "USD", "transactionTime": None}]}}
+        self.assertEqual(app.toss_cash_activity(pending, "USD", at), "unsettled_or_undated")
+        with self.assertRaises(ValueError): app.toss_cash_activity({}, "KRW", at)
+
+    def test_manual_input_expires_after_24_hours(self):
+        from datetime import datetime, timedelta, timezone
+        now = datetime.now(timezone.utc)
+        self.assertTrue(app.recent_manual_input((now - timedelta(hours=1)).isoformat()))
+        self.assertFalse(app.recent_manual_input((now - timedelta(hours=25)).isoformat()))
 
     def test_profile_update_and_delete_remove_local_data_and_keychain(self):
         profile = self.manual("before", "1111")
@@ -98,7 +123,7 @@ class PortfolioIntegrationTests(unittest.TestCase):
                 for profile, quantity in ((first, "2"), (second, "3"))]
         broker = {"id": "quote", "broker": "toss", "mode": "api", "authorized": True}
         quote = (200, {}, {"result": [{"symbol": "AAPL", "currency": "USD", "lastPrice": "120", "timestamp": "2026-01-01T12:00:00Z"}]})
-        with patch.object(portfolio, "token_for", return_value={"access_token": "fake"}), patch.object(portfolio, "request", return_value=quote):
+        with patch.object(portfolio, "token_for", return_value={"access_token": "fake"}), patch.object(portfolio, "authorized_get", return_value=quote):
             warning = portfolio.add_manual_quotes(rows, [broker], {"quote": {"key": "fake", "secret": "fake"}})
         self.assertIsNone(warning)
         self.assertEqual([row["market_value"] for row in rows], ["240", "360"])

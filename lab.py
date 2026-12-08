@@ -85,15 +85,15 @@ def inspect(value, path="$", depth=0, rows=None):
     return rows
 
 
-def token_for(broker, environment, key, secret):
+def token_for(broker, environment, key, secret, force=False):
     cache_key = (broker, environment, key, secret)
     account = "token:" + hashlib.sha256("\x00".join(cache_key).encode()).hexdigest()
     cached = _TOKENS.get(cache_key)
     now = time.time()
-    if cached and cached[0] > now: return cached[1]
+    if not force and cached and cached[0] > now: return cached[1]
     try:
-        stored = json.loads(mac_keychain("get", account) or "null")
-        if isinstance(stored, dict) and stored.get("expires_at", 0) > now and isinstance(stored.get("data"), dict) and stored["data"].get("access_token"):
+        stored = json.loads(mac_keychain("get", account) or "null") if not force else None
+        if not force and isinstance(stored, dict) and stored.get("expires_at", 0) > now and isinstance(stored.get("data"), dict) and stored["data"].get("access_token"):
             _TOKENS[cache_key] = (stored["expires_at"], stored["data"])
             return stored["data"]
     except (RuntimeError, OSError, ValueError, TypeError):
@@ -112,6 +112,18 @@ def token_for(broker, environment, key, secret):
     return data
 
 
+def authorized_get(broker, environment, key, secret, base, path, headers, params=None):
+    try:
+        return request("GET", base, path, headers, params)
+    except LabError as exc:
+        if not str(exc).startswith("증권사 HTTP 오류: 401"):
+            raise
+    fresh = token_for(broker, environment, key, secret, force=True).get("access_token")
+    if not fresh: raise LabError("토큰 갱신 응답 오류")
+    headers["Authorization" if broker == "toss" else "authorization"] = "Bearer " + fresh
+    return request("GET", base, path, headers, params)
+
+
 def _toss(profile, secret, check, symbol, pages):
     token_data = token_for("toss", "real", secret["key"], secret["secret"])
     token = token_data.get("access_token")
@@ -121,7 +133,7 @@ def _toss(profile, secret, check, symbol, pages):
     account = secret.get("account", "")
     if check != "account" and check not in ("kr_price", "us_price", "fx"):
         if not account:
-            _, _, account_data = request("GET", TOSS, "/api/v1/accounts", headers)
+            _, _, account_data = authorized_get("toss", "real", secret["key"], secret["secret"], TOSS, "/api/v1/accounts", headers)
             found = account_data.get("result", [])
             if len(found) != 1: raise LabError("계좌가 여러 개이거나 없습니다. 프로필에 accountSeq를 입력하세요")
             account = str(found[0].get("accountSeq", ""))
@@ -138,14 +150,14 @@ def _toss(profile, secret, check, symbol, pages):
     if check == "transactions": params = {"limit": 20}
     items = []
     for _ in range(pages):
-        _, _, data = request("GET", TOSS, path, headers, params)
+        _, _, data = authorized_get("toss", "real", secret["key"], secret["secret"], TOSS, path, headers, params)
         items.append(data)
         result = data.get("result", {}) if isinstance(data, dict) else {}
         if check not in ("orders", "transactions") or not isinstance(result, dict) or not result.get("hasNext") or not result.get("nextCursor"):
             break
         params["cursor"] = result["nextCursor"]
     if check == "cash":
-        _, _, usd = request("GET", TOSS, path, headers, {"currency": "USD"})
+        _, _, usd = authorized_get("toss", "real", secret["key"], secret["secret"], TOSS, path, headers, {"currency": "USD"})
         items = [{"KRW": items[0], "USD": usd}]
     return items, "GET " + path, len(items)
 
@@ -192,7 +204,7 @@ def _kis(profile, secret, check, symbol, pages):
     items = []
     for _ in range(pages):
         headers["tr_id"] = tr_id
-        _, response_headers, data = request("GET", base, path, headers, params)
+        _, response_headers, data = authorized_get("kis", env, key, password, base, path, headers, params)
         items.append(data)
         if data.get("rt_cd") != "0": raise LabError("증권사 업무 오류: " + str(data.get("msg_cd", "코드 없음")))
         cont = next((v for k, v in response_headers.items() if k.lower() == "tr_cont"), "")
@@ -215,7 +227,7 @@ def _kis(profile, secret, check, symbol, pages):
         for exchange in (("NASD",) if real else ("NASD", "NYSE", "AMEX")):
             us_params = dict(shared, OVRS_EXCG_CD=exchange, TR_CRCY_CD="USD", CTX_AREA_FK200="", CTX_AREA_NK200="")
             for page in range(20):
-                _, response_headers, us_page = request("GET", base, us_path, headers, us_params)
+                _, response_headers, us_page = authorized_get("kis", env, key, password, base, us_path, headers, us_params)
                 if us_page.get("rt_cd") != "0": raise LabError("미국 잔고 조회 오류: " + str(us_page.get("msg_cd", "코드 없음")))
                 us_pages.append(us_page)
                 cont = next((v for k, v in response_headers.items() if k.lower() == "tr_cont"), "")
@@ -245,7 +257,7 @@ def kis_foreign_margin(profile, secret):
     token = token_for("kis", "real", secret["key"], secret["secret"])["access_token"]
     headers = {"authorization": "Bearer " + token, "appkey": secret["key"],
                "appsecret": secret["secret"], "custtype": "P", "tr_id": "TTTC2101R"}
-    _, _, data = request("GET", KIS["real"], "/uapi/overseas-stock/v1/trading/foreign-margin",
+    _, _, data = authorized_get("kis", "real", secret["key"], secret["secret"], KIS["real"], "/uapi/overseas-stock/v1/trading/foreign-margin",
                          headers, {"CANO": cano, "ACNT_PRDT_CD": product})
     if data.get("rt_cd") != "0" or not isinstance(data.get("output"), list):
         raise LabError("해외증거금 통화별조회 응답 오류")
@@ -262,7 +274,7 @@ def kis_integrated_margin(profile, secret):
     token = token_for("kis", "real", secret["key"], secret["secret"])["access_token"]
     headers = {"authorization": "Bearer " + token, "appkey": secret["key"],
                "appsecret": secret["secret"], "custtype": "P", "tr_id": "TTTC0869R"}
-    _, _, data = request("GET", KIS["real"], "/uapi/domestic-stock/v1/trading/intgr-margin",
+    _, _, data = authorized_get("kis", "real", secret["key"], secret["secret"], KIS["real"], "/uapi/domestic-stock/v1/trading/intgr-margin",
                          headers, {"CANO": cano, "ACNT_PRDT_CD": product,
                                    "CMA_EVLU_AMT_ICLD_YN": "N", "WCRC_FRCR_DVSN_CD": "01",
                                    "FWEX_CTRT_FRCR_DVSN_CD": "01"})
