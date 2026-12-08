@@ -1,4 +1,4 @@
-# Credentials and financial data must never be committed
+# Local secrets and runtime financial data
 .env
 .env.*
 !.env.example
@@ -8,17 +8,16 @@
 *.db
 *.sqlite*
 *.log
-*.csv
-*.xlsx
-*.json
-*.jsonl
-*.yaml
-*.yml
-!.github/workflows/*.yml
 data/
 secrets/
 credentials/
 reports/
+exports/
+*.local.json
+*.local.yaml
+*.local.yml
 __pycache__/
 .venv/
 .DS_Store
+node_modules/
+.next/
