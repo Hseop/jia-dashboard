@@ -1,13 +1,25 @@
+# Local secrets and runtime financial data
 .DS_Store
 __pycache__/
 *.pyc
 .venv/
+node_modules/
+.next/
 *.sqlite*
 *.db
 *.log
 .env*
+*.key
+*.pem
+*.token
 *secret*
 *token*
-*.pem
-*.key
+*.local.json
+*.local.yaml
+*.local.yml
 local/
+data/
+secrets/
+credentials/
+reports/
+exports/
