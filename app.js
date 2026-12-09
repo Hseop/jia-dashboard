@@ -79,7 +79,7 @@ function renderPortfolio(data){
       const result=account.securities[currency];
       return `${currency}: ${shown(result.observed)} / 증권사 ${shown(result.broker_reported)} (${result.status==='match'?'일치':result.status==='mismatch'?'불일치':'미검증'})`;
     }).join(' · ');
-    const cash=['KRW','USD'].map(currency=>{const item=account.cash[currency]||{};return `${currency} ${shown(item.amount)} (${item.status==='entered'?'수동 입력':item.status==='reported'?'API 조회':item.status==='needs_confirmation'?'재확인 필요':'미확인'} · ${shown(item.as_of)})`}).join(' · ');
+    const cash=['KRW','USD'].map(currency=>{const item=account.cash[currency]||{};const value=item.status==='needs_confirmation'&&item.reference_amount!=null?`참고 ${item.reference_amount} · 합계 제외`:shown(item.amount);return `${currency} ${value} (${item.status==='entered'?'수동 입력':item.status==='reported'?'API 조회':item.status==='needs_confirmation'?'재확인 필요':'미확인'} · ${shown(item.as_of)})`}).join(' · ');
     const equityCheck=['KRW','USD'].map(currency=>{const check=account.account_reconciliation?.[currency];const basis=check?.basis?' · 정산 기준':'';return `${currency}: ${shown(check?.observed)} / 증권사 ${shown(check?.broker_reported)} (${check?.status==='match'?'일치':check?.status==='mismatch'?'불일치':'미검증'}${basis})`}).join(' · ');
     const appChecks=(account.app_checks||[]).map(check=>`${check.metric==='securities'?'종목':'계좌 총액'} ${check.currency}: ${check.status==='match'?'일치':check.status==='mismatch'?'불일치':check.status==='time_gap'?'시각 차이':check.status==='unavailable'?'비교 불가':'지난 결과'}`).join(' · ');
     addCells(accountBody,[profileNames[account.profile_id]||'계좌',account.stale?'지난 결과':account.status==='calculated'?'산출액 · 앱 대조 전':account.source==='manual'?'수동 · 미확인':'API · 부분 확인',account.as_of,reconcile,cash,equityCheck,appChecks||'대조 전',account.missing.join(', ')]);
@@ -96,7 +96,7 @@ function renderPortfolio(data){
   const body=document.getElementById('positionList');body.replaceChildren();
   for(const row of data.positions.filter(row=>!selected||row.profile_id===selected)){
     const denominator=Number(displayedTotals?.securities[row.currency]);const value=Number(row.market_value);const weight=!row.stale&&Number.isFinite(denominator)&&denominator>0&&Number.isFinite(value)?`${(value/denominator*100).toFixed(2)}%`:'—';
-    addCells(body,[profileNames[row.profile_id]||'계좌',row.stale?'지난 결과':row.balance_status==='needs_confirmation'?'수동 · 재확인 필요':row.source==='api'?'API 자동 조회':'수동 입력',row.symbol+(row.name?` · ${row.name}`:''),row.quantity,row.average_price,`${shown(row.last_price)} · ${row.source==='api'?'API 잔고':row.quote_source||'미확인'}`,row.market_value,row.unrealized_pl,weight,row.currency,row.source==='manual'?`${shown(row.input_as_of)} / 시세 ${shown(row.quote_as_of||row.quote_received_at)}`:shown(row.as_of)]);
+    addCells(body,[profileNames[row.profile_id]||'계좌',row.stale?'지난 결과':row.balance_status==='needs_confirmation'?'수동 · 재확인 필요':row.source==='api'?'API 자동 조회':'수동 입력',row.symbol+(row.name?` · ${row.name}`:''),row.quantity,row.average_price,`${shown(row.last_price)} · ${row.source==='api'?'API 잔고':row.quote_source||'미확인'}`,row.reference_market_value!=null?`참고 ${row.reference_market_value} · 합계 제외`:row.market_value,row.unrealized_pl,weight,row.currency,row.source==='manual'?`${shown(row.input_as_of)} / 시세 ${shown(row.quote_as_of||row.quote_received_at)}`:shown(row.as_of)]);
   }
   const totals=displayedTotals;
   const summary=document.getElementById('portfolioTotals');summary.replaceChildren();

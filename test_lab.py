@@ -59,6 +59,48 @@ class LabTests(unittest.TestCase):
         self.assertEqual(send.call_count, 2)
         pause.assert_called_once_with(5)
 
+    def test_toss_cash_transactions_follow_pages_past_twenty_rows_to_checkpoint(self):
+        first = {"result": {"transactions": [{"settled": True, "transactionTime": "2026-01-02T03:00:00Z"} for _ in range(20)], "hasNext": True, "nextCursor": "second"}}
+        second = {"result": {"transactions": [{"settled": True, "transactionTime": "2025-12-31T03:00:00Z"}], "hasNext": True, "nextCursor": "third"}}
+        calls = []
+        def fake_get(*args):
+            calls.append(args[-1].copy())
+            return 200, {}, first if len(calls) == 1 else second
+        with patch.object(lab, "token_for", return_value={"access_token": "fake"}), patch.object(lab, "authorized_get", side_effect=fake_get):
+            pages = lab.toss_transactions_for_cash({}, {"key": "fake", "secret": "fake", "account": "1"}, "2026-01-01T03:00:00Z")
+        self.assertEqual(len(pages), 2)
+        self.assertEqual(calls[0]["limit"], 100)
+        self.assertEqual(calls[1]["cursor"], "second")
+
+    def test_toss_cash_transactions_fail_closed_on_missing_cursor_or_page_cap(self):
+        incomplete = {"result": {"transactions": [], "hasNext": True, "nextCursor": None}}
+        secret = {"key": "fake", "secret": "fake", "account": "1"}
+        with patch.object(lab, "token_for", return_value={"access_token": "fake"}), patch.object(lab, "authorized_get", return_value=(200, {}, incomplete)):
+            with self.assertRaisesRegex(lab.LabError, "커서"):
+                lab.toss_transactions_for_cash({}, secret, "2026-01-01T03:00:00Z")
+        incomplete["result"]["nextCursor"] = "second"
+        with patch.object(lab, "token_for", return_value={"access_token": "fake"}), patch.object(lab, "authorized_get", return_value=(200, {}, incomplete)):
+            with self.assertRaisesRegex(lab.LabError, "한도"):
+                lab.toss_transactions_for_cash({}, secret, "2026-01-01T03:00:00Z", max_pages=1)
+        with patch.object(lab, "token_for", return_value={"access_token": "fake"}), patch.object(lab, "authorized_get", return_value=(200, {}, incomplete)):
+            with self.assertRaisesRegex(lab.LabError, "반복"):
+                lab.toss_transactions_for_cash({}, secret, "2026-01-01T03:00:00Z", max_pages=3)
+
+    def test_expired_token_is_renewed_instead_of_reusing_keychain_copy(self):
+        stored = {}
+        issued = []
+        def fake_keychain(action, account, value=None):
+            if action == "set": stored[account] = value
+            return stored.get(account)
+        def fake_request(*args, **kwargs):
+            issued.append(len(issued) + 1)
+            return 200, {}, {"access_token": "fake-token-" + str(issued[-1]), "expires_in": 120}
+        with patch.object(lab, "mac_keychain", fake_keychain), patch.object(lab, "request", fake_request), patch.object(lab.time, "time", side_effect=[1000, 1100]):
+            first = lab.token_for("toss", "real", "expiry-key", "expiry-secret")
+            second = lab.token_for("toss", "real", "expiry-key", "expiry-secret")
+        self.assertNotEqual(first["access_token"], second["access_token"])
+        self.assertEqual(len(issued), 2)
+
     def test_missing_key_is_explicitly_pending(self):
         result = lab.run_check({"broker": "toss"}, {"key": "", "secret": ""}, "auth")
         self.assertEqual(result["state"], "live_pending")

@@ -124,6 +124,66 @@ def authorized_get(broker, environment, key, secret, base, path, headers, params
     return request("GET", base, path, headers, params)
 
 
+def toss_transactions_for_cash(profile, secret, cutoff, max_pages=20):
+    """Read complete transaction pages through the oldest manual cash checkpoint."""
+    if not 1 <= max_pages <= 20: raise LabError("거래내역 조회 페이지 한도 오류")
+    try:
+        checkpoint = dt.datetime.fromisoformat(str(cutoff).replace("Z", "+00:00"))
+        if checkpoint.tzinfo is None: raise ValueError
+    except (TypeError, ValueError):
+        raise LabError("예수금 기준 시각 오류") from None
+    token = token_for("toss", "real", secret["key"], secret["secret"]).get("access_token")
+    if not token: raise LabError("토큰이 응답에 없습니다")
+    headers = {"Authorization": "Bearer " + token}
+    account = secret.get("account", "")
+    if not account:
+        _, _, data = authorized_get("toss", "real", secret["key"], secret["secret"], TOSS, "/api/v1/accounts", headers)
+        found = data.get("result")
+        if not isinstance(found, list) or len(found) != 1: raise LabError("예수금 확인 계좌 식별 실패")
+        account = str(found[0].get("accountSeq", ""))
+    if not re.fullmatch(r"\d+", account): raise LabError("예수금 확인 계좌 식별 실패")
+    headers["X-Tossinvest-Account"] = account
+    params = {"limit": 100}
+    seen = set()
+    pages = []
+    settled_started = False
+    previous_settled = None
+    for _ in range(max_pages):
+        _, _, page = authorized_get("toss", "real", secret["key"], secret["secret"], TOSS, "/api/v1/transactions", headers, params)
+        result = page.get("result") if isinstance(page, dict) else None
+        if not isinstance(result, dict) or not isinstance(result.get("transactions"), list) or not isinstance(result.get("hasNext"), bool):
+            raise LabError("거래내역 페이지 형식 오류")
+        pages.append(page)
+        boundary = False
+        for item in result["transactions"]:
+            if not isinstance(item, dict): raise LabError("거래내역 행 형식 오류")
+            state = item.get("settled")
+            if not isinstance(state, bool): raise LabError("거래내역 결제 상태 오류")
+            if state is False:
+                if settled_started: raise LabError("거래내역 정렬 형식 오류")
+                continue
+            settled_started = True
+            try:
+                when = dt.datetime.fromisoformat(str(item.get("transactionTime")).replace("Z", "+00:00"))
+                if when.tzinfo is None: raise ValueError
+            except (TypeError, ValueError):
+                raise LabError("거래내역 처리 시각 오류") from None
+            if previous_settled is not None and when > previous_settled:
+                raise LabError("거래내역 정렬 형식 오류")
+            previous_settled = when
+            if when <= checkpoint: boundary = True
+        cursor = result.get("nextCursor")
+        if result["hasNext"] and (not isinstance(cursor, str) or not cursor or cursor in seen):
+            raise LabError("거래내역 커서 누락 또는 반복")
+        if not result["hasNext"] and cursor is not None:
+            raise LabError("거래내역 종료 상태 오류")
+        if not result["hasNext"] or boundary:
+            return pages
+        seen.add(cursor)
+        params["cursor"] = cursor
+    raise LabError("거래내역 조회 한도에 도달해 예수금을 확인할 수 없습니다")
+
+
 def _toss(profile, secret, check, symbol, pages):
     token_data = token_for("toss", "real", secret["key"], secret["secret"])
     token = token_data.get("access_token")

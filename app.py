@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
-from lab import LabError, run_check, CHECKS, token_for, authorized_get, TOSS, kis_foreign_margin, kis_integrated_margin
+from lab import LabError, run_check, CHECKS, token_for, authorized_get, toss_transactions_for_cash, TOSS, kis_foreign_margin, kis_integrated_margin
 from keychain import keychain as mac_keychain
 from portfolio import manual_positions, add_manual_quotes, dec, number
 from accounting import aggregate, amount, kis_snapshot, received_at, text, toss_snapshot, _summary, _equity_check, compare_broker_app
@@ -357,28 +357,44 @@ def all_manual_holdings():
     return {"holdings": holdings, "confirmed": confirmed}
 
 
-def toss_cash_activity(transactions, currency, cash_as_of):
+def toss_cash_activity(pages, currency, cash_as_of):
     """A manual cash figure is usable only if the latest broker activity does not supersede it."""
-    result = transactions.get("result") if isinstance(transactions, dict) else None
-    if not isinstance(result, dict) or not isinstance(result.get("transactions"), list):
-        raise ValueError("Toss transactions response missing result.transactions")
+    if currency not in ("KRW", "USD") or not isinstance(pages, list) or not pages:
+        raise ValueError("Toss transactions pages missing")
     at = dt.datetime.fromisoformat(cash_as_of)
     if at.tzinfo is None: raise ValueError("manual cash time is timezone-naive")
     changes_cash = {"BUY", "SELL", "DEPOSIT", "WITHDRAWAL", "EXCHANGE_IN", "EXCHANGE_OUT", "DIVIDEND", "INTEREST", "FEE"}
-    for item in result["transactions"]:
-        if not isinstance(item, dict): raise ValueError("Toss transaction is not an object")
-        kind = item.get("transactionType")
-        if kind in ("SECURITIES_TRANSFER_IN", "SECURITIES_TRANSFER_OUT"): continue
-        if kind not in changes_cash: raise ValueError("unknown Toss cash activity")
-        if item.get("currency") not in (currency,):
-            if item.get("currency") in ("KRW", "USD"): continue
-            return "unknown_currency"
-        timestamp = item.get("transactionTime")
-        if not timestamp: return "unsettled_or_undated"
-        when = dt.datetime.fromisoformat(str(timestamp).replace("Z", "+00:00"))
-        if when.tzinfo is None: raise ValueError("transaction time is timezone-naive")
-        if when > at: return "newer_activity"
-    return "current"
+    boundary = False
+    for page in pages:
+        result = page.get("result") if isinstance(page, dict) else None
+        if not isinstance(result, dict) or not isinstance(result.get("transactions"), list) or not isinstance(result.get("hasNext"), bool):
+            raise ValueError("Toss transactions page incomplete")
+        for item in result["transactions"]:
+            if not isinstance(item, dict): raise ValueError("Toss transaction is not an object")
+            kind = item.get("transactionType")
+            if kind in ("SECURITIES_TRANSFER_IN", "SECURITIES_TRANSFER_OUT"): continue
+            if kind not in changes_cash: return "unverified"
+            item_currency = item.get("currency")
+            if item_currency not in ("KRW", "USD"): return "unverified"
+            settled = item.get("settled")
+            if not isinstance(settled, bool): return "unverified"
+            try:
+                dt.date.fromisoformat(item["settlementDate"])
+            except (KeyError, TypeError, ValueError):
+                return "unverified"
+            if settled is False:
+                if item_currency == currency: return "unsettled"
+                continue
+            try:
+                when = dt.datetime.fromisoformat(str(item["transactionTime"]).replace("Z", "+00:00"))
+                if when.tzinfo is None: return "unverified"
+            except (KeyError, TypeError, ValueError):
+                return "unverified"
+            if when <= at: boundary = True
+            if item_currency != currency: continue
+            if when > at: return "newer_activity"
+    last = pages[-1]["result"]
+    return "current" if not last["hasNext"] or boundary else "unverified"
 
 
 def save_broker_app_check(data):
@@ -523,9 +539,11 @@ def portfolio_data():
         activity = None
         if cash_by_profile.get(snap["profile_id"]):
             try:
-                activity = _toss(next(p for p in profiles if p["id"] == snap["profile_id"]),
-                                 secrets_by_id[snap["profile_id"]], "transactions", "", 1)[0][0]
-            except (LabError, KeyError, IndexError):
+                cash_rows = cash_by_profile[snap["profile_id"]]
+                activity = toss_transactions_for_cash(next(p for p in profiles if p["id"] == snap["profile_id"]),
+                                                      secrets_by_id[snap["profile_id"]],
+                                                      min(row["as_of"] for row in cash_rows.values()))
+            except (LabError, KeyError, IndexError, ValueError):
                 errors.append({"profile_id": snap["profile_id"], "message": "수동 예수금 이후 거래 확인 실패"})
         for currency, row in cash_by_profile.get(snap["profile_id"], {}).items():
             try:
@@ -535,7 +553,7 @@ def portfolio_data():
             if freshness == "current":
                 snap["cash"][currency] = {"amount": row["amount"], "status": "entered", "source": "manual_cash", "as_of": row["as_of"]}
             else:
-                snap["cash"][currency] = {"amount": None, "status": "needs_confirmation", "source": "manual_cash", "as_of": row["as_of"]}
+                snap["cash"][currency] = {"amount": None, "reference_amount": row["amount"], "status": "needs_confirmation", "source": "manual_cash", "as_of": row["as_of"]}
                 errors.append({"profile_id": snap["profile_id"], "message": currency + " 예수금 재확인 필요"})
         snap["missing"] = [entry for entry in snap["missing"] if not (entry in ("KRW cash", "USD cash") and snap["cash"][entry[:3]].get("amount") is not None)]
         for currency in ("KRW", "USD"):
@@ -553,21 +571,24 @@ def portfolio_data():
         if profile["mode"] != "manual": continue
         rows = [row for row in positions if row["profile_id"] == profile["id"]]
         at = received_at()
+        confirmed = profile["id"] in manual_confirmed and recent_manual_input(manual_confirmed[profile["id"]])
+        confirmation_expired = profile["id"] in manual_confirmed and not confirmed
         stale_holdings = any(not recent_manual_input(row.get("input_as_of")) for row in rows if row.get("input_as_of") and "T" in row["input_as_of"])
         for row in rows:
             row["as_of"] = at
-            if row.get("input_as_of") and "T" in row["input_as_of"] and not recent_manual_input(row["input_as_of"]):
+            if confirmation_expired or row.get("input_as_of") and "T" in row["input_as_of"] and not recent_manual_input(row["input_as_of"]):
+                row["reference_market_value"] = row["market_value"]
                 row["market_value"] = None
                 row["balance_status"] = "needs_confirmation"
             row["unrealized_pl"] = text(amount(row["market_value"]) - amount(row["cost"])) if row.get("market_value") is not None else None
         cash_rows = cash_by_profile.get(profile["id"], {})
-        confirmed = profile["id"] in manual_confirmed and recent_manual_input(manual_confirmed[profile["id"]])
         fresh_cash = {c: c in cash_rows and recent_manual_input(cash_rows[c]["as_of"]) for c in ("KRW", "USD")}
         securities = {c: _summary(rows, c) if confirmed or any(r["currency"] == c for r in rows) else
                       {"observed": None, "broker_reported": None, "difference": None, "status": "unverified"} for c in ("KRW", "USD")}
         snapshots.append({"profile_id": profile["id"], "broker": profile["broker"], "source": "manual", "as_of": at,
                           "positions": rows, "securities": securities,
                           "cash": {c: {"amount": cash_rows[c]["amount"] if fresh_cash[c] else None,
+                                       "reference_amount": cash_rows[c]["amount"] if c in cash_rows and not fresh_cash[c] else None,
                                        "status": "entered" if fresh_cash[c] else "needs_confirmation" if c in cash_rows else "unavailable",
                                        "source": "manual_cash", "as_of": cash_rows[c]["as_of"] if c in cash_rows else None} for c in ("KRW", "USD")},
                           "buying_power": {c: {"amount": None} for c in ("KRW", "USD")},

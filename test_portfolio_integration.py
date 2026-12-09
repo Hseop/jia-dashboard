@@ -63,26 +63,31 @@ class PortfolioIntegrationTests(unittest.TestCase):
             if check == "holdings":
                 data = {"result": {"items": [{"currency": "KRW", "symbol": "005930", "quantity": "2", "marketValue": {"amount": "200"}, "profitLoss": {"amount": "20"}}], "marketValue": {"amount": {"krw": "200", "usd": "0"}}}}
             elif check == "cash": data = {"KRW": {"result": {"currency": "KRW", "cashBuyingPower": "999"}}, "USD": {"result": {"currency": "USD", "cashBuyingPower": "888"}}}
-            elif check == "transactions": data = {"result": {"transactions": [], "hasNext": False}}
             else: raise LabError("reference FX unavailable")
             return [data], None, None
 
-        with patch.object(app, "_toss", fake_toss):
+        with patch.object(app, "_toss", fake_toss), patch.object(app, "toss_transactions_for_cash", return_value=[{"result": {"transactions": [], "hasNext": False}}]):
             result = app.portfolio_data()
         snap = result["accounts"][0]
         self.assertEqual(snap["cash"]["KRW"]["amount"], "50")
         self.assertEqual(snap["buying_power"]["KRW"]["amount"], "999")
         self.assertEqual(snap["securities"]["KRW"]["observed"], "200")
         self.assertEqual(result["totals"]["unrealized_pl"]["KRW"], "20")
-        def changed_toss(profile, credentials, check, symbol, pages):
-            if check == "transactions":
-                return [{"result": {"transactions": [{"transactionType": "EXCHANGE_OUT", "currency": "KRW", "transactionTime": "2026-01-01T12:01:00+09:00"}]}}], None, None
-            return fake_toss(profile, credentials, check, symbol, pages)
-        with patch.object(app, "_toss", changed_toss):
+        changed_page = {"result": {"transactions": [{"transactionType": "EXCHANGE_OUT", "currency": "KRW", "settled": True, "settlementDate": "2026-01-01", "transactionTime": "2026-01-01T12:01:00+09:00"}], "hasNext": False}}
+        with patch.object(app, "_toss", fake_toss), patch.object(app, "toss_transactions_for_cash", return_value=[changed_page]):
             changed = app.portfolio_data()
         self.assertIsNone(changed["accounts"][0]["cash"]["KRW"]["amount"])
         self.assertEqual(changed["accounts"][0]["cash"]["KRW"]["status"], "needs_confirmation")
         self.assertEqual(changed["accounts"][0]["cash"]["USD"]["amount"], "5")
+        with app.connect() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM account_snapshots").fetchone()[0], 1)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM manual_cash").fetchone()[0], 2)
+        with patch.object(app, "_toss", fake_toss), patch.object(app, "toss_transactions_for_cash", side_effect=LabError("incomplete cursor")):
+            incomplete = app.portfolio_data()
+        self.assertIsNone(incomplete["accounts"][0]["cash"]["KRW"]["amount"])
+        self.assertEqual(incomplete["accounts"][0]["cash"]["KRW"]["reference_amount"], "50")
+        self.assertIsNone(incomplete["totals"]["equity_krw"])
+        self.assertNotIn("incomplete cursor", str(incomplete))
         with patch.object(app, "_toss", side_effect=LabError("private broker error")):
             failed = app.portfolio_data()
         self.assertTrue(failed["accounts"][0]["stale"])
@@ -91,18 +96,63 @@ class PortfolioIntegrationTests(unittest.TestCase):
 
     def test_toss_manual_cash_is_excluded_after_new_activity_or_unknown_activity(self):
         at = "2026-01-01T03:00:00+00:00"
-        later = {"result": {"transactions": [{"transactionType": "EXCHANGE_OUT", "currency": "KRW", "transactionTime": "2026-01-01T03:01:00Z"}]}}
-        self.assertEqual(app.toss_cash_activity(later, "KRW", at), "newer_activity")
-        self.assertEqual(app.toss_cash_activity(later, "USD", at), "current")
-        pending = {"result": {"transactions": [{"transactionType": "BUY", "currency": "USD", "transactionTime": None}]}}
-        self.assertEqual(app.toss_cash_activity(pending, "USD", at), "unsettled_or_undated")
-        with self.assertRaises(ValueError): app.toss_cash_activity({}, "KRW", at)
+        later = {"result": {"transactions": [{"transactionType": "EXCHANGE_OUT", "currency": "KRW", "settled": True, "settlementDate": "2026-01-01", "transactionTime": "2026-01-01T03:01:00Z"}], "hasNext": False}}
+        self.assertEqual(app.toss_cash_activity([later], "KRW", at), "newer_activity")
+        self.assertEqual(app.toss_cash_activity([later], "USD", at), "current")
+        pending = {"result": {"transactions": [{"transactionType": "BUY", "currency": "USD", "settled": False, "settlementDate": "2026-01-03", "transactionTime": "2026-01-01T02:00:00Z"}], "hasNext": False}}
+        self.assertEqual(app.toss_cash_activity([pending], "USD", at), "unsettled")
+        unknown = {"result": {"transactions": [{"transactionType": "BUY", "currency": "USD", "settlementDate": "2026-01-03", "transactionTime": None}], "hasNext": False}}
+        self.assertEqual(app.toss_cash_activity([unknown], "USD", at), "unverified")
+        with self.assertRaises(ValueError): app.toss_cash_activity([{}], "KRW", at)
 
     def test_manual_input_expires_after_24_hours(self):
         from datetime import datetime, timedelta, timezone
         now = datetime.now(timezone.utc)
         self.assertTrue(app.recent_manual_input((now - timedelta(hours=1)).isoformat()))
         self.assertFalse(app.recent_manual_input((now - timedelta(hours=25)).isoformat()))
+
+    def test_expired_manual_cash_is_reference_only(self):
+        profile = self.manual("one", "1111")
+        old = "2026-01-01T12:00:00+09:00"
+        for currency, value in (("KRW", "100"), ("USD", "5")):
+            app.save_manual_cash({"profile_id": profile, "currency": currency, "amount": value, "as_of": old})
+        app.confirm_manual_account({"profile_id": profile})
+        result = app.portfolio_data()
+        self.assertIsNone(result["totals"]["equity_krw"])
+        self.assertEqual(result["accounts"][0]["cash"]["KRW"]["reference_amount"], "100")
+        self.assertIsNone(result["accounts"][0]["cash"]["KRW"]["amount"])
+
+    def test_expired_manual_holding_retains_reference_value_outside_total(self):
+        profile = self.manual("one", "1111")
+        old = "2026-01-01T12:00:00+09:00"
+        app.save_manual_holding({"profile_id": profile, "symbol": "AAPL", "currency": "USD", "quantity": "2", "average_price": "100", "as_of": old})
+        for currency in ("KRW", "USD"):
+            app.save_manual_cash({"profile_id": profile, "currency": currency, "amount": "0", "as_of": old})
+        app.confirm_manual_account({"profile_id": profile})
+        def quote(rows, *_):
+            rows[0]["market_value"] = "240"
+            return None
+        with patch.object(app, "add_manual_quotes", side_effect=quote):
+            result = app.portfolio_data()
+        position = result["positions"][0]
+        self.assertEqual(position["reference_market_value"], "240")
+        self.assertIsNone(position["market_value"])
+        self.assertIsNone(result["totals"]["equity_krw"])
+
+    def test_future_manual_cash_time_is_rejected(self):
+        from datetime import datetime, timedelta, timezone
+        profile = self.manual("one", "1111")
+        future = (datetime.now(timezone.utc) + timedelta(hours=2)).isoformat()
+        with self.assertRaisesRegex(LabError, "미래"):
+            app.save_manual_cash({"profile_id": profile, "currency": "KRW", "amount": "100", "as_of": future})
+
+    def test_cash_activity_checks_both_currencies_across_pages(self):
+        at = "2026-01-01T03:00:00+00:00"
+        newer_usd = {"result": {"transactions": [{"transactionType": "BUY", "currency": "USD", "settled": True, "settlementDate": "2026-01-02", "transactionTime": "2026-01-02T03:00:00Z"}], "hasNext": True, "nextCursor": "next"}}
+        older_krw = {"result": {"transactions": [{"transactionType": "DEPOSIT", "currency": "KRW", "settled": True, "settlementDate": "2025-12-31", "transactionTime": "2025-12-31T03:00:00Z"}], "hasNext": True, "nextCursor": "older"}}
+        self.assertEqual(app.toss_cash_activity([newer_usd, older_krw], "KRW", at), "current")
+        self.assertEqual(app.toss_cash_activity([newer_usd, older_krw], "USD", at), "newer_activity")
+        self.assertEqual(app.toss_cash_activity([newer_usd], "KRW", at), "unverified")
 
     def test_profile_update_and_delete_remove_local_data_and_keychain(self):
         profile = self.manual("before", "1111")
