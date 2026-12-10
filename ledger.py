@@ -1,0 +1,310 @@
+"""Local transaction ledger, independent of portfolio accounting."""
+import argparse
+from collections import Counter
+import csv
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
+from hashlib import sha256
+import json
+import os
+import sqlite3
+
+import app
+import lab
+import p1_probe
+
+KINDS = set("BUY SELL DEPOSIT WITHDRAWAL DIVIDEND INTEREST FEE TAX EXCHANGE_IN EXCHANGE_OUT SECURITIES_TRANSFER_IN SECURITIES_TRANSFER_OUT TRANSFER_IN TRANSFER_OUT".split())
+COLUMNS = ("day", "kind", "currency", "symbol", "quantity", "amount")
+
+
+def connect():
+    app.HOME.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path = app.HOME / "ledger.sqlite3"
+    fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    os.fchmod(fd, 0o600)
+    os.close(fd)
+    db = sqlite3.connect(path)
+    db.row_factory = sqlite3.Row
+    db.execute("PRAGMA foreign_keys=ON")
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+        if version == 0:
+            for sql in (
+                """CREATE TABLE batch(id INTEGER PRIMARY KEY, profile TEXT, source TEXT,
+                   start TEXT, end TEXT, at TEXT, status TEXT, pages INTEGER, digest TEXT,
+                   prior INTEGER REFERENCES batch, added INTEGER, missing INTEGER)""",
+                """CREATE TABLE collected(id INTEGER PRIMARY KEY, batch INTEGER REFERENCES batch,
+                   page INTEGER, payload TEXT, digest TEXT)""",
+                """CREATE TABLE normalized(id INTEGER PRIMARY KEY REFERENCES collected,
+                   day TEXT, kind TEXT, currency TEXT, symbol TEXT, quantity TEXT, amount TEXT,
+                   grain TEXT, state TEXT, source_key TEXT)""",
+                """CREATE TABLE review(id INTEGER PRIMARY KEY REFERENCES normalized, reason TEXT)""",
+                """CREATE TABLE confirmed(id INTEGER PRIMARY KEY REFERENCES normalized,
+                   at TEXT, evidence TEXT)""",
+                """CREATE TABLE opening(profile TEXT, day TEXT, currency TEXT, amount TEXT,
+                   PRIMARY KEY(profile, day, currency))""",
+                "CREATE INDEX batch_scope ON batch(profile,source,start,end,id)",
+                "CREATE UNIQUE INDEX file_identity ON batch(profile,digest) WHERE source='csv'",
+                "PRAGMA user_version=1",
+            ):
+                db.execute(sql)
+        elif version != 1:
+            raise ValueError("지원하지 않는 원장 DB 버전")
+    return db
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def decimal(value):
+    if value in ("", None):
+        return None
+    result = Decimal(str(value))
+    if not result.is_finite():
+        raise ValueError("잘못된 숫자")
+    return str(result)
+
+
+def normalize(source, row):
+    if source == "toss":
+        state = "canceled" if row.get("isCancellation") is True else {
+            True: "settled", False: "pending"
+        }.get(row.get("settled"), "unknown")
+        return (row.get("settlementDate"), row["transactionType"], row.get("currency"),
+                row.get("symbol"), decimal(row.get("quantity")), decimal(row.get("netAmount")),
+                "transaction_group", state, None)
+    if source == "kis":
+        day = datetime.strptime(row["ord_dt"], "%Y%m%d").date().isoformat()
+        key = [row.get(field) for field in ("ord_dt", "ord_gno_brno", "odno")]
+        return (day, {"01": "SELL", "02": "BUY"}.get(row.get("sll_buy_dvsn_cd"), "UNKNOWN"),
+                "KRW", row.get("pdno"), decimal(row.get("tot_ccld_qty")),
+                decimal(row.get("tot_ccld_amt")), "order_cumulative",
+                "canceled" if row.get("cncl_yn") == "Y" else "unknown",
+                json.dumps(key) if all(key) else None)
+    day, kind, currency, symbol, qty, amount = (row[k] for k in COLUMNS)
+    date.fromisoformat(day)
+    if kind not in KINDS or len(currency) != 3 or not currency.isascii() or not currency.isalpha() or currency.upper() != currency:
+        raise ValueError("거래 유형 또는 통화 오류")
+    if kind in ("BUY", "SELL") and (not symbol or not qty or Decimal(qty) <= 0):
+        raise ValueError("매매에는 종목과 양수 수량이 필요합니다")
+    if decimal(amount) is None:
+        raise ValueError("금액이 필요합니다")
+    return day, kind, currency, symbol, decimal(qty), decimal(amount), "statement", "unknown", None
+
+
+def record(db, profile, source, start, end, pages, status, digest=None):
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        prior = db.execute("""SELECT id FROM batch WHERE profile=? AND source=? AND start=?
+            AND end=? AND status='complete' ORDER BY id DESC LIMIT 1""",
+                           (profile, source, start, end)).fetchone() if source in ("kis", "toss") else None
+        previous = Counter(r[0] for r in db.execute(
+            "SELECT digest FROM collected WHERE batch=?", (prior[0],))) if prior else Counter()
+        batch = db.execute("""INSERT INTO batch(profile,source,start,end,at,status,pages,digest,prior)
+                              VALUES(?,?,?,?,?,?,?,?,?)""",
+                           (profile, source, start, end, now(), status, len(pages), digest,
+                            prior[0] if prior else None)).lastrowid
+        current = Counter()
+        for page, rows in enumerate(pages, 1):
+            for row in rows:
+                # Retain only transaction fields, excluding KIS contact and network metadata.
+                if source == "kis":
+                    row = {k: row[k] for k in ("ord_dt", "ord_gno_brno", "odno", "orgn_odno",
+                           "sll_buy_dvsn_cd", "pdno", "tot_ccld_qty", "tot_ccld_amt", "ord_qty",
+                           "rmn_qty", "cncl_yn", "cncl_cfrm_qty", "avg_prvs") if k in row}
+                payload = json.dumps(row, sort_keys=True, ensure_ascii=False)
+                fingerprint = sha256(payload.encode()).hexdigest()
+                current[fingerprint] += 1
+                entry = db.execute("INSERT INTO collected(batch,page,payload,digest) VALUES(?,?,?,?)",
+                                   (batch, page, payload, fingerprint)).lastrowid
+                try:
+                    normalized = normalize(source, row)
+                except (KeyError, ValueError, TypeError, InvalidOperation):
+                    if source in ("csv", "manual"):
+                        raise ValueError("입력 거래 형식 오류") from None
+                    db.execute("UPDATE batch SET status='invalid' WHERE id=?", (batch,))
+                    continue
+                db.execute("INSERT INTO normalized VALUES(?,?,?,?,?,?,?,?,?,?)", (entry, *normalized))
+                db.execute("INSERT INTO review VALUES(?,?)",
+                           (entry, "duplicate_candidate" if current[fingerprint] > 1 else "reconcile"))
+        if prior and status == "complete":
+            db.execute("UPDATE batch SET added=?,missing=? WHERE id=?",
+                       (sum((current - previous).values()), sum((previous - current).values()), batch))
+    return batch
+
+
+def sync(db, profile, start, end):
+    source = profile["broker"]
+    if source not in ("toss", "kis") or profile["mode"] != "api" or not profile["authorized"] or profile["environment"] != "real":
+        raise ValueError("권한을 확인한 실전 API 계좌만 동기화할 수 있습니다")
+    if start > end:
+        raise ValueError("조회 기간 오류")
+    secrets = {key: app.keychain("get", profile["id"], key) for key in ("key", "secret", "account")}
+    today = datetime.now(timezone(timedelta(hours=9))).date()
+    if end > today:
+        raise ValueError("미래 조회 구간")
+    # Stable weekly windows allow comparison of successive snapshots.
+    while start <= end:
+        stop = min(end, start + timedelta(days=6 - start.weekday()))
+        cutoff = today - timedelta(days=90)
+        if source == "kis" and start < cutoff <= stop:
+            stop = cutoff - timedelta(days=1)
+        query_end = stop
+        pages = []
+        status = "failed"
+        try:
+            if source == "toss":
+                result = p1_probe.walk_toss(secrets, "/api/v1/transactions",
+                    {"limit": 100, "from": str(start), "to": str(stop)}, on_page=pages.append)
+            else:
+                result = p1_probe.walk_kis(profile, secrets, False,
+                    start.strftime("%Y%m%d"), query_end.strftime("%Y%m%d"), on_page=pages.append)
+            status = result["status"]
+        except (lab.LabError, OSError, ValueError, KeyError):
+            pass
+        batch = record(db, profile["id"], source, str(start), str(stop), pages, status)
+        status = db.execute("SELECT status FROM batch WHERE id=?", (batch,)).fetchone()[0]
+        if status != "complete":
+            return False
+        start = stop + timedelta(days=1)
+    return True
+
+
+def import_csv(db, profile, path):
+    import io
+
+    with open(path, "rb") as file:
+        data = file.read(5_000_001)
+    if len(data) > 5_000_000:
+        raise ValueError("CSV 크기 한도 초과")
+    reader = csv.DictReader(io.StringIO(data.decode("utf-8-sig"), newline=""))
+    if reader.fieldnames != list(COLUMNS):
+        raise ValueError("CSV 열 순서: " + ",".join(COLUMNS))
+    rows = list(reader)
+    if not rows or any(None in row or None in row.values() for row in rows):
+        raise ValueError("CSV 행 형식 오류")
+    try:
+        return record(db, profile, "csv", None, None, [rows], "complete", sha256(data).hexdigest())
+    except sqlite3.IntegrityError:
+        raise ValueError("이미 가져온 CSV입니다") from None
+
+
+def entries(db, profiles, args):
+    # Show one snapshot per coverage window, keeping superseded observations in history.
+    sql = """SELECT n.*, b.profile,b.source,b.status,b.id AS batch,r.reason,
+                    c.at AS confirmed_at
+             FROM normalized n JOIN collected s USING(id) JOIN batch b ON b.id=s.batch
+             LEFT JOIN review r ON r.id=n.id LEFT JOIN confirmed c ON c.id=n.id
+             WHERE b.status='complete'"""
+    if not args.history:
+        sql += """ AND (b.source NOT IN ('toss','kis') OR NOT EXISTS (
+                  SELECT 1 FROM batch newer WHERE newer.profile=b.profile
+                  AND newer.source=b.source AND newer.id>b.id AND newer.status='complete'
+                  AND COALESCE(n.day,b.start) BETWEEN newer.start AND newer.end))"""
+    for row in db.execute(sql + " ORDER BY n.day DESC,n.id DESC"):
+        row = dict(row)
+        profile = profiles.get(row["profile"], {})
+        row.update(owner=profile.get("owner_label"), broker=profile.get("broker"),
+                   account=profile.get("label"))
+        if any(getattr(args, key) and getattr(args, key) != row[key]
+               for key in ("owner", "broker", "account", "profile", "symbol", "kind", "currency")):
+            continue
+        day = row["day"]
+        if (args.start and (not day or day < args.start)) or (args.end and (not day or day > args.end)):
+            continue
+        yield row
+
+
+def listing(db, profiles, args):
+    for row in entries(db, profiles, args):
+        print(json.dumps(row, ensure_ascii=False))
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Mac 로컬 거래 원장")
+    commands = parser.add_subparsers(dest="command", required=True)
+    for name in ("sync", "manual", "import", "opening"):
+        command = commands.add_parser(name)
+        command.add_argument("profile")
+        if name == "sync":
+            command.add_argument("--from", dest="start", type=date.fromisoformat)
+            command.add_argument("--to", dest="end", type=date.fromisoformat)
+        elif name == "import":
+            command.add_argument("path")
+        else:
+            keys = ("day", "currency", "amount") if name == "opening" else COLUMNS
+            for key in keys:
+                command.add_argument(key)
+    commands.add_parser("accounts")
+    commands.add_parser("serve")
+    status = commands.add_parser("status")
+    status.add_argument("profile")
+    view = commands.add_parser("list")
+    for key in ("owner", "broker", "account", "profile", "symbol", "kind", "currency", "start", "end"):
+        view.add_argument("--" + key, type=(lambda value: date.fromisoformat(value).isoformat())
+                          if key in ("start", "end") else str)
+    view.add_argument("--history", action="store_true")
+    args = parser.parse_args()
+    try:
+        profiles = {p["id"]: p for p in app.all_profiles()}
+        if args.command == "serve":
+            from ledger_view import serve
+            serve()
+            return 0
+        with connect() as db:
+            if args.command == "list":
+                listing(db, profiles, args)
+                return 0
+            if args.command == "accounts":
+                for profile in profiles.values():
+                    print(*(profile[k] for k in ("id", "owner_label", "broker", "label")), sep="\t")
+                return 0
+            if args.profile not in profiles:
+                raise ValueError("등록된 로컬 계좌 ID가 필요합니다")
+            if args.command == "sync":
+                profile = profiles[args.profile]
+                today = datetime.now(timezone(timedelta(hours=9))).date()
+                end = args.end or today
+                windows = db.execute("""SELECT start,end,status FROM batch AS b WHERE profile=?
+                    AND source=? AND id=(SELECT max(id) FROM batch WHERE profile=b.profile
+                    AND source=b.source AND start=b.start) ORDER BY start""",
+                    (args.profile, profile["broker"])).fetchall()
+                start = args.start or end - timedelta(days=6)
+                if args.start is None and windows:
+                    start = next((date.fromisoformat(w["start"]) for w in windows
+                                  if w["status"] != "complete"), None)
+                    if start is None:
+                        start = date.fromisoformat(windows[max(0, len(windows) - 2)]["start"])
+                    covered = date.fromisoformat(windows[0]["end"])
+                    for window in windows[1:]:
+                        if date.fromisoformat(window["start"]) > covered + timedelta(days=1):
+                            start = min(start, covered + timedelta(days=1))
+                            break
+                        covered = max(covered, date.fromisoformat(window["end"]))
+                return 0 if sync(db, profile, start, end) else 1
+            if args.command == "status":
+                for row in db.execute("""SELECT id,source,start,end,at,status,pages,prior,added,missing,
+                        (SELECT max(at) FROM batch WHERE profile=b.profile AND source=b.source
+                         AND status='complete' AND id<=b.id) AS last_success
+                        FROM batch b WHERE profile=? ORDER BY id DESC""", (args.profile,)):
+                    print(json.dumps(dict(row)))
+            elif args.command == "import":
+                import_csv(db, args.profile, args.path)
+            elif args.command == "manual":
+                record(db, args.profile, "manual", None, None,
+                       [[{key: getattr(args, key) for key in COLUMNS}]], "complete")
+            elif args.command == "opening":
+                day = date.fromisoformat(args.day).isoformat()
+                if decimal(args.amount) is None or args.currency not in ("KRW", "USD"):
+                    raise ValueError("기초잔고 통화 또는 금액 오류")
+                db.execute("INSERT INTO opening VALUES(?,?,?,?)",
+                           (args.profile, day, args.currency, decimal(args.amount)))
+        return 0
+    except (ValueError, OSError, sqlite3.Error, lab.LabError, InvalidOperation):
+        parser.exit(1, "원장 작업 실패. 입력 형식, 계좌 연결 또는 status를 확인하세요.\n")
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

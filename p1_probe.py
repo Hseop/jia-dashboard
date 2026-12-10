@@ -14,7 +14,7 @@ def shape(rows):
             for key in sorted({key for row in rows for key in row})}
 
 
-def walk_toss(secret, path, params, max_pages=20):
+def walk_toss(secret, path, params, max_pages=20, *, on_page=None):
     key, password = secret["key"], secret["secret"]
     token = lab.token_for("toss", "real", key, password)["access_token"]
     headers = {"Authorization": "Bearer " + token}
@@ -37,6 +37,8 @@ def walk_toss(secret, path, params, max_pages=20):
             raise lab.LabError("페이지 형식 오류")
         if not all(isinstance(row, dict) for row in result[field]):
             raise lab.LabError("행 형식 오류")
+        if on_page is not None:
+            on_page(result[field])
         rows.extend(result[field])
         page_count += 1
         if not result["hasNext"]:
@@ -50,7 +52,7 @@ def walk_toss(secret, path, params, max_pages=20):
     return {"status": "limit_reached", "pages": page_count, "rows": len(rows), "fields": shape(rows)}
 
 
-def walk_kis(profile, secret, overseas, start, end, max_pages=20):
+def walk_kis(profile, secret, overseas, start, end, max_pages=20, *, on_page=None):
     env = profile["environment"]
     if env != "real":
         raise lab.LabError("실전 프로필만 검증")
@@ -81,9 +83,13 @@ def walk_kis(profile, secret, overseas, start, end, max_pages=20):
         page_rows = data.get("output" if overseas else "output1")
         if not isinstance(page_rows, list) or not all(isinstance(row, dict) for row in page_rows):
             raise lab.LabError("페이지 형식 오류 (output1=" + type(page_rows).__name__ + ")")
+        if on_page is not None:
+            on_page(page_rows)
         rows.extend(page_rows)
         page_count += 1
         cont = next((v for k, v in response_headers.items() if k.lower() == "tr_cont"), "")
+        if on_page is not None and cont not in ("D", "E", "F", "M"):
+            raise lab.LabError("연속조회 종료 상태 미확인")
         if cont not in ("F", "M"):
             return {"status": "complete", "pages": page_count, "rows": len(rows), "fields": shape(rows), "tr_id": tr_id}
         cursor = (data.get("ctx_area_fk" + suffix), data.get("ctx_area_nk" + suffix))
