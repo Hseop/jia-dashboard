@@ -27,7 +27,7 @@ class LedgerTests(unittest.TestCase):
         options = dict.fromkeys(("owner", "broker", "account", "profile", "symbol",
                                  "kind", "currency", "start", "end"))
         with contextlib.redirect_stdout(io.StringIO()) as output:
-            ledger.listing(self.db, {}, argparse.Namespace(history=False, **options))
+            ledger.listing(self.db, {"test": {}}, argparse.Namespace(history=False, **options))
         return [json.loads(line) for line in output.getvalue().splitlines()]
 
     def test_toss_preserves_identical_transactions_and_versions(self):
@@ -61,4 +61,54 @@ class LedgerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             ledger.import_csv(self.db, "test", path)
         self.assertEqual(len(self.visible()), 3)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM confirmed").fetchone()[0], 0)
+
+    def test_toss_minimized_and_deleted_profile(self):
+        self.record("toss", [dict(transactionType="BUY", settlementDate="2026-01-04",
+                                  settled=True, unused_private_field="synthetic-secret")])
+        payload = self.db.execute("SELECT payload FROM collected").fetchone()[0]
+        self.assertNotIn("synthetic-secret", payload)
+        ledger.purge_profile("test")
+        for table in ("batch", "collected", "normalized", "review"):
+            self.assertEqual(self.db.execute(f"SELECT count(*) FROM {table}").fetchone()[0], 0)
+
+    def test_pending_snapshot_and_settlement_date_change(self):
+        row = dict(transactionType="BUY", settlementDate="2026-01-08", settled=False)
+        ledger.record(self.db, "test", "toss_pending", "", "", [[row]], "complete")
+        self.assertEqual(len(self.visible()), 1)
+        ledger.record(self.db, "test", "toss_pending", "", "", [[]], "complete")
+        self.record("toss", [dict(row, settlementDate="2026-01-06", settled=True)])
+        self.assertEqual([(r["day"], r["state"]) for r in self.visible()], [("2026-01-06", "settled")])
+
+    def test_partial_window_replaces_only_covered_days(self):
+        row = dict(transactionType="BUY", settled=True)
+        self.record("toss", [dict(row, settlementDate="2026-01-02"),
+                             dict(row, settlementDate="2026-01-04")])
+        ledger.record(self.db, "test", "toss", "2026-01-03", "2026-01-05",
+                      [[dict(row, settlementDate="2026-01-04")]], "complete")
+        self.assertEqual([r["day"] for r in self.visible()], ["2026-01-04", "2026-01-02"])
+
+    def test_provisional_difference_and_csv_overlap(self):
+        from ledger_reconcile import compare
+        baseline = "2026-01-01T09:00:00+09:00"
+        with self.db:
+            self.db.execute("INSERT INTO opening_cash_at VALUES(?,?,?,?)",
+                            ("test", baseline, "KRW", "100"))
+            self.db.execute("INSERT INTO opening_position VALUES(?,?,?,?,?,?)",
+                            ("test", baseline, "KRW", "XYZ", "2", "20"))
+        trade = dict(transactionType="BUY", currency="KRW", symbol="XYZ", quantity="1",
+                     netAmount="10", settlementDate="2026-01-03", settled=True)
+        self.record("toss", [trade])
+        snapshot = dict(as_of="2026-01-05T09:00:00+09:00",
+                        positions=[dict(currency="KRW", symbol="XYZ", quantity="3")],
+                        cash={"KRW": dict(amount="89", status="reported")})
+        profile = {"id": "test"}
+        result = compare(self.db, profile, baseline, snapshot)
+        self.assertEqual(result["positions"][0]["difference"], "0")
+        self.assertEqual(result["cash"]["KRW"]["difference"], "1")
+        csv_row = dict(day="2026-01-03", kind="BUY", currency="KRW", symbol="XYZ",
+                       quantity="1", amount="-10")
+        self.record("csv", [csv_row])
+        result = compare(self.db, profile, baseline, snapshot)
+        self.assertEqual(result["excluded"]["possible_import_overlap"], 2)
         self.assertEqual(self.db.execute("SELECT count(*) FROM confirmed").fetchone()[0], 0)

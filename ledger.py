@@ -14,6 +14,7 @@ import lab
 import p1_probe
 
 KINDS = set("BUY SELL DEPOSIT WITHDRAWAL DIVIDEND INTEREST FEE TAX EXCHANGE_IN EXCHANGE_OUT SECURITIES_TRANSFER_IN SECURITIES_TRANSFER_OUT TRANSFER_IN TRANSFER_OUT".split())
+TOSS_FIELDS = frozenset("transactionType currency symbol isinCode marketCountry assetClass quantity filledPrice amount netAmount commission tax exchangeRate settlementDate transactionTime settled isCancellation".split())
 COLUMNS = ("day", "kind", "currency", "symbol", "quantity", "amount")
 
 
@@ -26,6 +27,7 @@ def connect():
     db = sqlite3.connect(path)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA foreign_keys=ON")
+    db.execute("PRAGMA secure_delete=ON")
     with db:
         db.execute("BEGIN IMMEDIATE")
         version = db.execute("PRAGMA user_version").fetchone()[0]
@@ -49,8 +51,24 @@ def connect():
                 "PRAGMA user_version=1",
             ):
                 db.execute(sql)
-        elif version != 1:
+        if version in (0, 1):
+            db.execute("""CREATE TABLE opening_position(profile TEXT, at TEXT, currency TEXT,
+                       symbol TEXT, quantity TEXT, cost TEXT, PRIMARY KEY(profile,at,currency,symbol))""")
+            for row in db.execute("""SELECT c.id,c.payload FROM collected c JOIN batch b
+                                      ON b.id=c.batch WHERE b.source='toss'""").fetchall():
+                payload, digest = encode("toss", json.loads(row["payload"]))
+                db.execute("UPDATE collected SET payload=?,digest=? WHERE id=?",
+                           (payload, digest, row["id"]))
+            db.execute("PRAGMA user_version=2")
+        elif version not in (2, 3, 4):
             raise ValueError("지원하지 않는 원장 DB 버전")
+        if version < 3:
+            db.execute("""CREATE TABLE opening_cash_at(profile TEXT, at TEXT, currency TEXT,
+                       amount TEXT, PRIMARY KEY(profile,at,currency))""")
+            db.execute("PRAGMA user_version=3")
+        if version < 4:
+            db.execute("CREATE TABLE retired_profile(digest TEXT PRIMARY KEY)")
+            db.execute("PRAGMA user_version=4")
     return db
 
 
@@ -68,7 +86,7 @@ def decimal(value):
 
 
 def normalize(source, row):
-    if source == "toss":
+    if source.startswith("toss"):
         state = "canceled" if row.get("isCancellation") is True else {
             True: "settled", False: "pending"
         }.get(row.get("settled"), "unknown")
@@ -94,12 +112,36 @@ def normalize(source, row):
     return day, kind, currency, symbol, decimal(qty), decimal(amount), "statement", "unknown", None
 
 
+def encode(source, row):
+    if source.startswith("toss"):
+        row = {key: value for key, value in row.items() if key in TOSS_FIELDS}
+    payload = json.dumps(row, sort_keys=True, ensure_ascii=False)
+    return payload, sha256(payload.encode()).hexdigest()
+
+
+def purge_profile(profile):
+    from contextlib import closing
+    with closing(connect()) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("INSERT OR IGNORE INTO retired_profile VALUES(?)",
+                   (sha256(profile.encode()).hexdigest(),))
+        ids = "SELECT c.id FROM collected c JOIN batch b ON b.id=c.batch WHERE b.profile=?"
+        for table in ("confirmed", "review", "normalized", "collected"):
+            db.execute(f"DELETE FROM {table} WHERE id IN ({ids})", (profile,))
+        db.execute("UPDATE batch SET prior=NULL WHERE profile=?", (profile,))
+        for table in ("batch", "opening", "opening_position", "opening_cash_at"):
+            db.execute(f"DELETE FROM {table} WHERE profile=?", (profile,))
+
+
 def record(db, profile, source, start, end, pages, status, digest=None):
     with db:
         db.execute("BEGIN IMMEDIATE")
+        if db.execute("SELECT 1 FROM retired_profile WHERE digest=?",
+                      (sha256(profile.encode()).hexdigest(),)).fetchone():
+            raise ValueError("삭제된 계좌입니다")
         prior = db.execute("""SELECT id FROM batch WHERE profile=? AND source=? AND start=?
             AND end=? AND status='complete' ORDER BY id DESC LIMIT 1""",
-                           (profile, source, start, end)).fetchone() if source in ("kis", "toss") else None
+                           (profile, source, start, end)).fetchone() if source in ("kis", "toss", "toss_pending") else None
         previous = Counter(r[0] for r in db.execute(
             "SELECT digest FROM collected WHERE batch=?", (prior[0],))) if prior else Counter()
         batch = db.execute("""INSERT INTO batch(profile,source,start,end,at,status,pages,digest,prior)
@@ -114,8 +156,7 @@ def record(db, profile, source, start, end, pages, status, digest=None):
                     row = {k: row[k] for k in ("ord_dt", "ord_gno_brno", "odno", "orgn_odno",
                            "sll_buy_dvsn_cd", "pdno", "tot_ccld_qty", "tot_ccld_amt", "ord_qty",
                            "rmn_qty", "cncl_yn", "cncl_cfrm_qty", "avg_prvs") if k in row}
-                payload = json.dumps(row, sort_keys=True, ensure_ascii=False)
-                fingerprint = sha256(payload.encode()).hexdigest()
+                payload, fingerprint = encode(source, row)
                 current[fingerprint] += 1
                 entry = db.execute("INSERT INTO collected(batch,page,payload,digest) VALUES(?,?,?,?)",
                                    (batch, page, payload, fingerprint)).lastrowid
@@ -157,7 +198,8 @@ def sync(db, profile, start, end):
         try:
             if source == "toss":
                 result = p1_probe.walk_toss(secrets, "/api/v1/transactions",
-                    {"limit": 100, "from": str(start), "to": str(stop)}, on_page=pages.append)
+                    {"limit": 100, "from": str(start), "to": str(stop)},
+                    on_page=lambda rows: pages.append([r for r in rows if r.get("settled") is not False]))
             else:
                 result = p1_probe.walk_kis(profile, secrets, False,
                     start.strftime("%Y%m%d"), query_end.strftime("%Y%m%d"), on_page=pages.append)
@@ -169,6 +211,18 @@ def sync(db, profile, start, end):
         if status != "complete":
             return False
         start = stop + timedelta(days=1)
+    if source == "toss":
+        pages = []
+        status = "failed"
+        try:
+            result = p1_probe.walk_toss(secrets, "/api/v1/transactions", {"limit": 100},
+                on_page=pages.append, stop_after=lambda rows: any(row.get("settled") is True for row in rows))
+            status = result["status"]
+        except (lab.LabError, OSError, ValueError, KeyError):
+            pass
+        pending = [[row for row in page if row.get("settled") is False] for page in pages]
+        batch = record(db, profile["id"], "toss_pending", "", "", pending, status)
+        return db.execute("SELECT status FROM batch WHERE id=?", (batch,)).fetchone()[0] == "complete"
     return True
 
 
@@ -186,7 +240,8 @@ def import_csv(db, profile, path):
     if not rows or any(None in row or None in row.values() for row in rows):
         raise ValueError("CSV 행 형식 오류")
     try:
-        return record(db, profile, "csv", None, None, [rows], "complete", sha256(data).hexdigest())
+        days = [date.fromisoformat(row["day"]).isoformat() for row in rows]
+        return record(db, profile, "csv", min(days), max(days), [rows], "complete", sha256(data).hexdigest())
     except sqlite3.IntegrityError:
         raise ValueError("이미 가져온 CSV입니다") from None
 
@@ -202,10 +257,14 @@ def entries(db, profiles, args):
         sql += """ AND (b.source NOT IN ('toss','kis') OR NOT EXISTS (
                   SELECT 1 FROM batch newer WHERE newer.profile=b.profile
                   AND newer.source=b.source AND newer.id>b.id AND newer.status='complete'
-                  AND COALESCE(n.day,b.start) BETWEEN newer.start AND newer.end))"""
+                  AND COALESCE(n.day,b.start) BETWEEN newer.start AND newer.end))
+                  AND (b.source!='toss_pending' OR b.id=(SELECT max(id) FROM batch
+                       WHERE profile=b.profile AND source=b.source AND status='complete'))"""
     for row in db.execute(sql + " ORDER BY n.day DESC,n.id DESC"):
         row = dict(row)
-        profile = profiles.get(row["profile"], {})
+        profile = profiles.get(row["profile"])
+        if profile is None:
+            continue
         row.update(owner=profile.get("owner_label"), broker=profile.get("broker"),
                    account=profile.get("label"))
         if any(getattr(args, key) and getattr(args, key) != row[key]
@@ -225,7 +284,7 @@ def listing(db, profiles, args):
 def main():
     parser = argparse.ArgumentParser(description="Mac 로컬 거래 원장")
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("sync", "manual", "import", "opening"):
+    for name in ("sync", "manual", "import", "opening", "opening-position", "reconcile"):
         command = commands.add_parser(name)
         command.add_argument("profile")
         if name == "sync":
@@ -234,7 +293,11 @@ def main():
         elif name == "import":
             command.add_argument("path")
         else:
-            keys = ("day", "currency", "amount") if name == "opening" else COLUMNS
+            keys = {
+                "opening": ("day", "currency", "amount"),
+                "opening-position": ("at", "currency", "symbol", "quantity", "cost"),
+                "reconcile": ("at",),
+            }.get(name, COLUMNS)
             for key in keys:
                 command.add_argument(key)
     commands.add_parser("accounts")
@@ -295,12 +358,25 @@ def main():
             elif args.command == "manual":
                 record(db, args.profile, "manual", None, None,
                        [[{key: getattr(args, key) for key in COLUMNS}]], "complete")
+            elif args.command == "reconcile":
+                from ledger_reconcile import run
+                print(json.dumps(run(db, profiles[args.profile], args.at), ensure_ascii=False, indent=2))
+            elif args.command == "opening-position":
+                from ledger_reconcile import timestamp
+                quantity, cost = decimal(args.quantity), decimal(args.cost)
+                if quantity is None or cost is None or min(Decimal(quantity), Decimal(cost)) < 0:
+                    raise ValueError("수량 또는 취득원가 오류")
+                db.execute("INSERT OR REPLACE INTO opening_position VALUES(?,?,?,?,?,?)",
+                           (args.profile, timestamp(args.at).isoformat(), args.currency,
+                            args.symbol, quantity, cost))
             elif args.command == "opening":
-                day = date.fromisoformat(args.day).isoformat()
+                from ledger_reconcile import KST, timestamp
+                at = (timestamp(args.day) if "T" in args.day else
+                      datetime.combine(date.fromisoformat(args.day), datetime.min.time(), KST))
                 if decimal(args.amount) is None or args.currency not in ("KRW", "USD"):
                     raise ValueError("기초잔고 통화 또는 금액 오류")
-                db.execute("INSERT INTO opening VALUES(?,?,?,?)",
-                           (args.profile, day, args.currency, decimal(args.amount)))
+                db.execute("INSERT OR REPLACE INTO opening_cash_at VALUES(?,?,?,?)",
+                           (args.profile, at.isoformat(), args.currency, decimal(args.amount)))
         return 0
     except (ValueError, OSError, sqlite3.Error, lab.LabError, InvalidOperation):
         parser.exit(1, "원장 작업 실패. 입력 형식, 계좌 연결 또는 status를 확인하세요.\n")

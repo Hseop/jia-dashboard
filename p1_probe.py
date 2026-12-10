@@ -14,7 +14,7 @@ def shape(rows):
             for key in sorted({key for row in rows for key in row})}
 
 
-def walk_toss(secret, path, params, max_pages=20, *, on_page=None):
+def walk_toss(secret, path, params, max_pages=20, *, on_page=None, stop_after=None):
     key, password = secret["key"], secret["secret"]
     token = lab.token_for("toss", "real", key, password)["access_token"]
     headers = {"Authorization": "Bearer " + token}
@@ -41,7 +41,7 @@ def walk_toss(secret, path, params, max_pages=20, *, on_page=None):
             on_page(result[field])
         rows.extend(result[field])
         page_count += 1
-        if not result["hasNext"]:
+        if not result["hasNext"] or (stop_after and stop_after(result[field])):
             return {"status": "complete", "pages": page_count, "rows": len(rows), "fields": shape(rows)}
         cursor = result.get("nextCursor")
         if not isinstance(cursor, str) or not cursor or cursor in seen:

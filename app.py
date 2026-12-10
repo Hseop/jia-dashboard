@@ -204,6 +204,8 @@ def delete_profile(data):
             db.execute("DELETE FROM " + table + " WHERE profile_id=?", (profile_id,))
         db.execute("DELETE FROM profiles WHERE id=?", (profile_id,))
         db.commit()
+    from ledger import purge_profile
+    purge_profile(profile_id)
     return {"state": "deleted_local"}
 
 
@@ -335,6 +337,8 @@ def delete_manual_holding(data):
         db.execute("DELETE FROM manual_holdings WHERE profile_id=? AND symbol=? AND currency=?", (profile_id, symbol, currency))
         db.execute("DELETE FROM manual_confirmed WHERE profile_id=?", (profile_id,))
         db.commit()
+    from ledger import purge_profile
+    purge_profile(profile_id)
     return {"state": "deleted_local"}
 
 
@@ -459,6 +463,8 @@ def delete_trade(data):
         manual_positions(timeline)
         db.execute("DELETE FROM manual_confirmed WHERE profile_id=?", (row["profile_id"],))
         db.commit()
+    from ledger import purge_profile
+    purge_profile(profile_id)
     return {"state": "deleted_local"}
 
 
