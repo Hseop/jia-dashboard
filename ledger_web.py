@@ -82,6 +82,7 @@ def execution_rows(profile, start, end):
 def display_row(row):
     values = {k: row[k] for k in ("kind","symbol","quantity","currency","amount","state","source")}
     toss = row["source"] in ("toss", "toss_pending")
+    values["duplicate"] = row.get("reason") == "duplicate_candidate"
     values["trade"] = None if toss else row["day"]
     values["settlement"] = row["day"] if toss else None
     return values

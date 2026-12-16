@@ -173,3 +173,32 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(summary["trade"], "2026-01-03")
         self.assertIsNone(summary["settlement"])
         self.assertEqual(self.visible(), [])
+
+    def test_korean_cash_statement(self):
+        content = ('거래일자,거래구분,통화,입금액,출금액,비고\n'
+                   '2026/01/02,환전출금,KRW,,"1,400",discard-me\n'
+                   '20260102,환전입금,USD,1,,discard-me\n'
+                   '2026-01-03,배당금,USD,2.10,,discard-me\n')
+        ledger.import_data(self.db, "test", content.encode("cp949"))
+        self.assertEqual({r["kind"]: r["amount"] for r in self.visible()},
+                         {"EXCHANGE_OUT": "-1400", "EXCHANGE_IN": "1", "DIVIDEND": "2.10"})
+        self.assertFalse(self.db.execute("SELECT 1 FROM collected WHERE payload LIKE '%discard-me%'").fetchone())
+        with self.assertRaises(ValueError):
+            ledger.import_data(self.db, "test", content.replace("배당금", "취소").encode())
+        self.assertEqual(len(self.visible()), 3)
+
+    def test_history_repagination_detects_missing_identical_row(self):
+        import ledger_history as history
+        row = {"settled": True, "settlementDate": "2025-01-02", "transactionType": "BUY"}
+        with patch.object(history, "fetch", side_effect=[[[row, row]], [[row]]]):
+            with self.assertRaisesRegex(ValueError, "changed"):
+                history.verify({"broker": "toss"}, {}, None, ledger.date(2025, 1, 3))
+
+    def test_archival_ranges_have_no_gaps(self):
+        import ledger_history as history
+        for day in (ledger.date(2026, 1, 1), ledger.date(2024, 3, 31)):
+            ranges = list(history.windows(day))
+            self.assertEqual(ranges[0][1], day)
+            for (start, end), (_, previous_end) in zip(ranges, ranges[1:]):
+                self.assertEqual(start - ledger.timedelta(days=1), previous_end)
+                self.assertLessEqual(start, end)

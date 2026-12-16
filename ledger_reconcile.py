@@ -73,12 +73,12 @@ def compare(db, profile, baseline, snapshot):
     rows = list(ledger.entries(db, {profile_id: profile}, args))
     candidates = defaultdict(list)
     for row in rows:
-        key = tuple(row[k] for k in ("day", "kind", "currency", "symbol"))
+        key = tuple(row[k] or "" for k in ("day", "kind", "currency", "symbol"))
         candidates[key].append(row)
     unknown_positions = set()
     seen_orders = Counter(r["source_key"] for r in rows if r["grain"] == "order_cumulative")
     for row in rows:
-        day, kind, currency, symbol = (row[k] for k in ("day", "kind", "currency", "symbol"))
+        day, kind, currency, symbol = (row[k] or "" for k in ("day", "kind", "currency", "symbol"))
         if row["source"] == "toss_pending":
             issues["pending_or_canceled"] += 1
             continue
@@ -89,7 +89,7 @@ def compare(db, profile, baseline, snapshot):
         if day in (str(baseline.date()), str(cutoff.date())):
             issues["boundary_day_unverified"] += 1
             continue
-        matches = candidates[day, kind, currency, symbol]
+        matches = candidates[day, kind, currency, symbol or ""]
         if len(matches) > 1 and any(r["source"] in ("manual", "csv") for r in matches):
             issues["possible_import_overlap"] += 1
             continue

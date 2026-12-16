@@ -13,7 +13,7 @@
 <label>보유종목 · 한 줄에 종목,통화,수량,총 취득원가<textarea id="txPositions" placeholder="AAPL,USD,2,300"></textarea></label>
 <label><input type="checkbox" id="txComplete"> 보유종목 전체와 두 통화 잔고를 확인했습니다. 보유종목이 없으면 빈칸으로 둡니다.</label>
 <button data-action="opening">기초잔고 저장</button></details>
-<details><summary>CSV 가져오기</summary><p>UTF-8 · day,kind,currency,symbol,quantity,amount</p><input type="file" id="txFile" accept=".csv"><button data-action="csv">가져오기</button></details>
+<details><summary>CSV 가져오기</summary><p>한투 현금 거래 CSV · UTF-8 또는 CP949<br>거래일자, 거래구분, 통화, 입금액, 출금액 또는 정산금액을 사용합니다. 환전은 통화별 입금·출금으로 구분하세요. 취소·매매 등 미지원 행은 파일 전체를 보류합니다.<br>표준 CSV · day,kind,currency,symbol,quantity,amount</p><input type="file" id="txFile" accept=".csv"><button data-action="csv">가져오기</button></details>
 <button data-action="compare">잔고 검산</button><p role="status" id="txStatus"></p><pre id="txReport"></pre>
 <div class="table-wrap"><table><thead><tr><th>체결·주문·입력일</th><th>결제일(미결제는 예정)</th><th>유형</th><th>종목</th><th>수량</th><th>통화</th><th>금액</th><th>상태</th><th>출처</th></tr></thead><tbody id="txRows"></tbody></table></div></section>
 <div id="portfolioPage"><div class="grid"><section class="card"><h2>연결 프로필 만들기</h2><form id="profileForm" autocomplete="off">

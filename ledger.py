@@ -116,6 +116,10 @@ def normalize(source, row):
 
 
 def encode(source, row):
+    if source == "kis":
+        row = {k: row[k] for k in ("ord_dt", "ord_gno_brno", "odno", "orgn_odno",
+               "sll_buy_dvsn_cd", "pdno", "tot_ccld_qty", "tot_ccld_amt", "ord_qty",
+               "rmn_qty", "cncl_yn", "cncl_cfrm_qty", "avg_prvs") if k in row}
     if source.startswith("toss"):
         row = {key: value for key, value in row.items() if key in TOSS_FIELDS}
     payload = json.dumps(row, sort_keys=True, ensure_ascii=False)
@@ -155,10 +159,6 @@ def record(db, profile, source, start, end, pages, status, digest=None):
         for page, rows in enumerate(pages, 1):
             for row in rows:
                 # Retain only transaction fields, excluding KIS contact and network metadata.
-                if source == "kis":
-                    row = {k: row[k] for k in ("ord_dt", "ord_gno_brno", "odno", "orgn_odno",
-                           "sll_buy_dvsn_cd", "pdno", "tot_ccld_qty", "tot_ccld_amt", "ord_qty",
-                           "rmn_qty", "cncl_yn", "cncl_cfrm_qty", "avg_prvs") if k in row}
                 payload, fingerprint = encode(source, row)
                 current[fingerprint] += 1
                 entry = db.execute("INSERT INTO collected(batch,page,payload,digest) VALUES(?,?,?,?)",
@@ -240,12 +240,21 @@ def import_data(db, profile, data):
     import io
     if len(data) > 5_000_000:
         raise ValueError("CSV 크기 한도 초과")
-    reader = csv.DictReader(io.StringIO(data.decode("utf-8-sig"), newline=""))
-    if reader.fieldnames != list(COLUMNS):
-        raise ValueError("CSV 열 순서: " + ",".join(COLUMNS))
+    from statement_csv import convert
+    try:
+        content = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        content = data.decode("cp949")
+    reader = csv.DictReader(io.StringIO(content, newline=""), strict=True)
+    fields = reader.fieldnames or []
+    reader.fieldnames = [key.strip() for key in fields]
+    if len(set(reader.fieldnames)) != len(fields):
+        raise ValueError("중복 열")
     rows = list(reader)
     if not rows or any(None in row or None in row.values() for row in rows):
         raise ValueError("CSV 행 형식 오류")
+    if reader.fieldnames != list(COLUMNS):
+        rows = [convert(row) for row in rows]
     try:
         days = [date.fromisoformat(row["day"]).isoformat() for row in rows]
         return record(db, profile, "csv", min(days), max(days), [rows], "complete", sha256(data).hexdigest())

@@ -176,7 +176,9 @@ async function ledgerAction(action) {
     if(action==='csv') {
       const file=txEl('txFile').files[0];
       if(!file || file.size>5000000) throw Error('5MB 이하 CSV를 선택하세요.');
-      data.csv=await file.text();
+      const bytes=await file.arrayBuffer();
+      try {data.csv=new TextDecoder('utf-8',{fatal:true}).decode(bytes)}
+      catch {data.csv=new TextDecoder('euc-kr',{fatal:true}).decode(bytes)}
     }
     if(action==='opening') {
       data.at=txEl('txAt').value+':00+09:00';
@@ -192,7 +194,7 @@ async function ledgerAction(action) {
     }
     const value=await api('/api/ledger',data);
     txEl('txInfo').textContent='기초잔고 기준 시각 · '+(value.baseline||'등록 대기');
-    for(const r of value.rows) addCells(txEl('txRows'),[r.trade,r.settlement,r.kind,r.symbol,r.quantity,r.currency,r.amount,r.state,r.source]);
+    for(const r of value.rows) addCells(txEl('txRows'),[r.trade,r.settlement,r.kind,r.symbol,r.quantity,r.currency,r.amount,r.duplicate ? shown(r.state)+' · 중복 후보' : r.state,r.source]);
     status('txStatus',value.rows.length+'건 · 검증 대기');
     if(value.result) {
       const r=value.result;
