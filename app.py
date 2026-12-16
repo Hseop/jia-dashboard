@@ -1,5 +1,7 @@
 """Local-only API Connection Lab. No broker response or credential is logged or stored in SQLite."""
 import json
+import base64
+import hashlib
 import os
 import re
 import secrets
@@ -172,6 +174,9 @@ def update_profile(data):
         with connect() as db:
             if any(db.execute("SELECT 1 FROM " + table + " WHERE profile_id=? LIMIT 1", (profile_id,)).fetchone() for table in ("manual_trades", "manual_holdings", "manual_cash")):
                 raise LabError("잔고가 있는 수동 계좌의 번호 변경은 새 계좌로 등록하세요")
+    if changed_identity:
+        from ledger_web import guard_identity
+        guard_identity(profile_id)
     updates = {field: value for field, value in (("account", new_account), ("key", new_key), ("secret", new_secret)) if value}
     try:
         for field, value in updates.items(): keychain("set", profile_id, field, value)
@@ -253,6 +258,9 @@ def select_toss_account(data):
     accounts = toss_accounts(profile_id)
     if selected not in {str(item["accountSeq"]) for item in accounts}:
         raise LabError("API 계좌 목록에 없는 식별값입니다")
+    if selected != keychain("get", profile_id, "account"):
+        from ledger_web import guard_identity
+        guard_identity(profile_id)
     keychain("set", profile_id, "account", selected)
     return {"state": "saved_local", "message": "선택한 계좌 식별값을 Keychain에 저장했습니다"}
 
@@ -687,10 +695,12 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path == "/":
             body = (ROOT / "index.html").read_bytes()
+            style = body.split(b"<style>", 1)[1].split(b"</style>", 1)[0]
+            style_hash = base64.b64encode(hashlib.sha256(style).digest()).decode()
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
-            self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; form-action 'self'; frame-ancestors 'none'")
+            self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'sha256-" + style_hash + "'; form-action 'self'; frame-ancestors 'none'")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -723,16 +733,24 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            if length <= 0 or length > 10_000: raise LabError("입력 크기 오류")
+            if length <= 0 or length > (6_000_000 if self.path == "/api/ledger" else 10_000): raise LabError("입력 크기 오류")
             data = json.loads(self.rfile.read(length))
             if not isinstance(data, dict): raise LabError("입력 형식 오류")
-            if self.path == "/api/profiles": result = add_profile(data)
-            elif self.path == "/api/profiles/update": result = update_profile(data)
-            elif self.path == "/api/profiles/delete": result = delete_profile(data)
+            if self.path in ("/api/ledger", "/api/profiles/update", "/api/profiles/delete", "/api/toss-select"):
+                from ledger_web import gate, handle
+                if not gate.acquire(False):
+                    raise LabError("동기화 또는 계좌 변경 진행 중입니다. 잠시 후 재시도하세요")
+                try:
+                    result = {"/api/ledger": handle, "/api/profiles/update": update_profile,
+                              "/api/profiles/delete": delete_profile, "/api/toss-select": select_toss_account}[self.path](data)
+                except (ValueError, KeyError, TypeError, ArithmeticError, sqlite3.IntegrityError):
+                    raise LabError("기준 시각, 잔고 또는 CSV 형식과 중복을 확인하세요") from None
+                finally:
+                    gate.release()
+            elif self.path == "/api/profiles": result = add_profile(data)
             elif self.path == "/api/check": result = check_profile(data)
             elif self.path == "/api/mock": result = mock_check()
             elif self.path == "/api/toss-accounts": result = {"accounts": toss_accounts(str(data.get("id", "")))}
-            elif self.path == "/api/toss-select": result = select_toss_account(data)
             elif self.path == "/api/manual-trades": result = add_trade(data)
             elif self.path == "/api/manual-trades/delete": result = delete_trade(data)
             elif self.path == "/api/manual-cash": result = save_manual_cash(data)

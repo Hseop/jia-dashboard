@@ -60,7 +60,7 @@ def connect():
                 db.execute("UPDATE collected SET payload=?,digest=? WHERE id=?",
                            (payload, digest, row["id"]))
             db.execute("PRAGMA user_version=2")
-        elif version not in (2, 3, 4):
+        elif version not in (2, 3, 4, 5):
             raise ValueError("지원하지 않는 원장 DB 버전")
         if version < 3:
             db.execute("""CREATE TABLE opening_cash_at(profile TEXT, at TEXT, currency TEXT,
@@ -69,6 +69,9 @@ def connect():
         if version < 4:
             db.execute("CREATE TABLE retired_profile(digest TEXT PRIMARY KEY)")
             db.execute("PRAGMA user_version=4")
+        if version < 5:
+            db.execute("CREATE TABLE baseline(profile TEXT, at TEXT, positions INTEGER, PRIMARY KEY(profile,at))")
+            db.execute("PRAGMA user_version=5")
     return db
 
 
@@ -129,7 +132,7 @@ def purge_profile(profile):
         for table in ("confirmed", "review", "normalized", "collected"):
             db.execute(f"DELETE FROM {table} WHERE id IN ({ids})", (profile,))
         db.execute("UPDATE batch SET prior=NULL WHERE profile=?", (profile,))
-        for table in ("batch", "opening", "opening_position", "opening_cash_at"):
+        for table in ("batch", "opening", "opening_position", "opening_cash_at", "baseline"):
             db.execute(f"DELETE FROM {table} WHERE profile=?", (profile,))
 
 
@@ -227,10 +230,14 @@ def sync(db, profile, start, end):
 
 
 def import_csv(db, profile, path):
-    import io
 
     with open(path, "rb") as file:
         data = file.read(5_000_001)
+    return import_data(db, profile, data)
+
+
+def import_data(db, profile, data):
+    import io
     if len(data) > 5_000_000:
         raise ValueError("CSV 크기 한도 초과")
     reader = csv.DictReader(io.StringIO(data.decode("utf-8-sig"), newline=""))
@@ -301,7 +308,6 @@ def main():
             for key in keys:
                 command.add_argument(key)
     commands.add_parser("accounts")
-    commands.add_parser("serve")
     status = commands.add_parser("status")
     status.add_argument("profile")
     view = commands.add_parser("list")
@@ -312,10 +318,6 @@ def main():
     args = parser.parse_args()
     try:
         profiles = {p["id"]: p for p in app.all_profiles()}
-        if args.command == "serve":
-            from ledger_view import serve
-            serve()
-            return 0
         with connect() as db:
             if args.command == "list":
                 listing(db, profiles, args)

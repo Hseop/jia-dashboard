@@ -104,7 +104,8 @@ class LedgerTests(unittest.TestCase):
                         cash={"KRW": dict(amount="89", status="reported")})
         profile = {"id": "test"}
         result = compare(self.db, profile, baseline, snapshot)
-        self.assertEqual(result["positions"][0]["difference"], "0")
+        self.assertIsNone(result["positions"][0]["difference"])
+        self.assertEqual(result["excluded"]["trade_date_unverified"], 1)
         self.assertEqual(result["cash"]["KRW"]["difference"], "1")
         csv_row = dict(day="2026-01-03", kind="BUY", currency="KRW", symbol="XYZ",
                        quantity="1", amount="-10")
@@ -112,3 +113,42 @@ class LedgerTests(unittest.TestCase):
         result = compare(self.db, profile, baseline, snapshot)
         self.assertEqual(result["excluded"]["possible_import_overlap"], 2)
         self.assertEqual(self.db.execute("SELECT count(*) FROM confirmed").fetchone()[0], 0)
+
+    def test_complete_baseline_atomicity_identity_and_retirement(self):
+        import ledger_web
+        data = dict(at="2026-01-01T00:00:00+09:00", complete=True, KRW="0", USD="0",
+                    positions=[dict(symbol="XYZ", currency="USD", quantity="1", cost="4")])
+        ledger_web.save(self.db, "test", data)
+        with self.assertRaises(ledger.app.LabError):
+            ledger_web.guard_identity("test")
+        with self.assertRaises(ValueError):
+            ledger_web.save(self.db, "test", dict(data, USD="", KRW="9"))
+        self.assertEqual(self.db.execute("SELECT amount FROM opening_cash_at WHERE currency='KRW'").fetchone()[0], "0")
+        ledger.purge_profile("test")
+        with self.assertRaises(ValueError):
+            ledger_web.save(self.db, "test", data)
+        with self.assertRaises(ValueError):
+            self.record("kis", [])
+
+    def test_migration_reopen_and_busy_request(self):
+        import ledger_web
+        import sqlite3
+        with self.db:
+            self.db.execute("DROP TABLE baseline")
+            self.db.execute("PRAGMA user_version=4")
+        with contextlib.closing(ledger.connect()) as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 5)
+        with ledger_web.gate:
+            self.assertFalse(ledger_web.gate.acquire(False))
+
+    def test_coverage_and_failed_retry(self):
+        from ledger_reconcile import compare
+        snapshot = dict(as_of="2026-01-05T09:00:00+09:00", positions=[], cash={})
+        def issues():
+            return compare(self.db, {"id":"test","broker":"kis"},
+                           "2026-01-01T09:00:00+09:00", snapshot)["excluded"]
+        self.assertEqual(issues()["missing_days"], 5)
+        self.record("kis", [], "failed")
+        self.assertEqual(issues()["failed_days"], 5)
+        self.record("kis", [])
+        self.assertNotIn("failed_days", issues())

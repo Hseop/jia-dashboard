@@ -132,3 +132,79 @@ async function loadPortfolio(){
 document.getElementById('loadPortfolio').addEventListener('click',loadPortfolio);
 setInterval(()=>{if(!document.hidden&&Date.now()-lastPortfolioRefresh>=10*60*1000)loadPortfolio()},60*1000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now()-lastPortfolioRefresh>=10*60*1000)loadPortfolio()});
+
+const txEl = id => document.getElementById(id);
+function resetLedger() {
+  for (const id of ['txAt','txKrw','txUsd','txPositions','txFile']) txEl(id).value='';
+  txEl('txComplete').checked=false;
+  for (const id of ['txRows','txReport','txStatus','txInfo']) txEl(id).replaceChildren();
+}
+txEl('showPortfolio').onclick=()=>{
+  txEl('tx').hidden=true;
+  txEl('portfolioPage').hidden=false;
+  resetLedger();
+};
+txEl('showTx').onclick=()=>{
+  txEl('portfolioPage').hidden=true;
+  txEl('tx').hidden=false;
+  const select=txEl('txAccount');
+  select.replaceChildren();
+  for(const p of Object.values(profileRows)) {
+    if(p.authorized) select.add(new Option([p.label,p.owner_label,p.broker].filter(Boolean).join(' · '),p.id));
+  }
+  resetLedger();
+  ledgerAction('list');
+};
+txEl('txAccount').onchange=()=>{resetLedger();ledgerAction('list')};
+for(const button of document.querySelectorAll('#tx button')) button.onclick=()=>ledgerAction(button.dataset.action);
+async function ledgerAction(action) {
+  const profile=txEl('txAccount').value;
+  if(!profile) return status('txStatus','등록된 계좌를 선택하세요.');
+  const controls=document.querySelectorAll('#tx input,#tx select,#tx button,#tx textarea,nav button');
+  controls.forEach(el=>el.disabled=true);
+  status('txStatus','처리 중…');
+  txEl('txReport').replaceChildren();
+  txEl('txRows').replaceChildren();
+  try {
+    const data={action,profile,start:txEl('txStart').value,end:txEl('txEnd').value};
+    if(action==='csv') {
+      const file=txEl('txFile').files[0];
+      if(!file || file.size>5000000) throw Error('5MB 이하 CSV를 선택하세요.');
+      data.csv=await file.text();
+    }
+    if(action==='opening') {
+      data.at=txEl('txAt').value+':00+09:00';
+      data.KRW=txEl('txKrw').value;
+      data.USD=txEl('txUsd').value;
+      data.complete=txEl('txComplete').checked;
+      data.positions=txEl('txPositions').value.split('\n').filter(line=>line.trim()).map(line=>{
+        const parts=line.split(',').map(v=>v.trim());
+        if(parts.length!==4) throw Error('보유종목 입력 형식을 확인하세요.');
+        const [symbol,currency,quantity,cost]=parts;
+        return {symbol,currency,quantity,cost};
+      });
+    }
+    const value=await api('/api/ledger',data);
+    txEl('txInfo').textContent='기초잔고 기준 시각 · '+(value.baseline||'등록 대기');
+    for(const r of value.rows) addCells(txEl('txRows'),[r.day,r.kind,r.symbol,r.quantity,r.currency,r.amount,r.state,r.source]);
+    status('txStatus',value.rows.length+'건 · 검증 대기');
+    if(value.result) {
+      const r=value.result;
+      const lines=['잠정 검산 · '+r.observed_at,'예상 / 증권사 / 차이'];
+      for(const [key,v] of [...Object.entries(r.cash),...r.positions.map(p=>[p.symbol+' '+p.currency,p])])
+        lines.push(key+'  '+[v.expected,v.observed,v.difference].map(shown).join(' / '));
+      const reasons={
+        missing_days:'수집 누락 일수',failed_days:'수집 실패 일수',unverified_days:'수집 기준 시각 미충족 일수',
+        kis_cash_and_overseas_unverified:'한투 현금·해외 거래',pending_scan_unverified:'미결제 조회',
+        trade_date_unverified:'매매일 미확인 수량',boundary_day_unverified:'기준일 내 거래 시각',
+        possible_import_overlap:'중복 후보',overlapping_csv_periods:'CSV 기간 중복',
+        partial_or_correction_unverified:'부분 체결·정정',transfer_pair_unverified:'환전·이체 연결',
+        pending_or_canceled:'미결제·취소',ambiguous_cumulative_order:'누적 주문 중복',
+        order_amount_not_settled_cash:'주문별 결제 금액',unknown_settlement:'결제 상태'
+      };
+      for(const [key,count] of Object.entries(r.excluded)) lines.push('미확인 · '+(reasons[key]||key)+' '+count);
+      txEl('txReport').textContent=lines.join('\n');
+    }
+  } catch(error) {status('txStatus',error.message,true)}
+  finally {controls.forEach(el=>el.disabled=false)}
+}
