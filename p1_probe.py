@@ -119,7 +119,8 @@ def main():
                     "transactions_historical": lambda: walk_toss(secret, "/api/v1/transactions", {"limit": 100, "from": (today - dt.timedelta(days=150)).isoformat(), "to": (today - dt.timedelta(days=143)).isoformat()}),
                     "orders_recent": lambda: walk_toss(secret, "/api/v1/orders", {"status": "CLOSED", "limit": 100, "from": (today - dt.timedelta(days=7)).isoformat()})}
         else:
-            jobs = {"domestic_recent": lambda: walk_kis(profile, secret, False, *recent),
+            jobs = {"cash_evidence": lambda: kis_cash_evidence(profile, secret, *recent),
+                    "domestic_recent": lambda: walk_kis(profile, secret, False, *recent),
                     "domestic_historical": lambda: walk_kis(profile, secret, False, *historical),
                     "overseas_recent": lambda: walk_kis(profile, secret, True, *recent),
                     "overseas_historical": lambda: walk_kis(profile, secret, True, *historical)}
@@ -130,6 +131,39 @@ def main():
             except (lab.LabError, OSError, ValueError) as exc:
                 results[profile["broker"]][name] = {"status": "error", "reason": str(exc)[:100]}
     print(json.dumps(results, ensure_ascii=False, indent=2))
+
+
+
+
+
+def kis_cash_evidence(profile, secret, start, end):
+    """Return structural evidence only. Daily securities activity is not a cash book."""
+    from decimal import Decimal, InvalidOperation
+
+    if profile["environment"] != "real" or not profile["authorized"]:
+        raise lab.LabError("실전 계좌 권한 확인 필요")
+    margin = lab.kis_foreign_margin(profile, secret)
+    usd = [row for row in margin["output"]
+           if row.get("natn_name") == "미국" and row.get("crcy_cd") == "USD"]
+    try:
+        deposit = len(usd) == 1 and Decimal(str(usd[0].get("frcr_dncl_amt1"))).is_finite()
+    except InvalidOperation:
+        deposit = False
+    key, password = secret["key"], secret["secret"]
+    account, product = secret["account"].split("-")
+    token = lab.token_for("kis", "real", key, password)["access_token"]
+    headers = {"authorization": "Bearer " + token, "appkey": key, "appsecret": password,
+               "custtype": "P", "tr_id": "CTOS4001R"}
+    params = dict(CANO=account, ACNT_PRDT_CD=product, ERLM_STRT_DT=start, ERLM_END_DT=end,
+                  OVRS_EXCG_CD="", PDNO="", SLL_BUY_DVSN_CD="00", LOAN_DVSN_CD="",
+                  CTX_AREA_FK100="", CTX_AREA_NK100="")
+    _, response, data = lab.authorized_get("kis", "real", key, password, lab.KIS["real"],
+        "/uapi/overseas-stock/v1/trading/inquire-period-trans", headers, params)
+    cont = next((v for k, v in response.items() if k.lower() == "tr_cont"), "")
+    valid = data.get("rt_cd") == "0" and isinstance(data.get("output1"), list)
+    return {"usd_deposit_numeric": deposit, "daily_response_valid": valid,
+            "daily_terminal": valid and cont in ("D", "E"),
+            "daily_rows_observed": valid and bool(data["output1"])}
 
 
 if __name__ == "__main__":

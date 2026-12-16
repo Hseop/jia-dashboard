@@ -159,6 +159,12 @@ txEl('txAccount').onchange=()=>{resetLedger();ledgerAction('list')};
 for(const button of document.querySelectorAll('#tx button')) button.onclick=()=>ledgerAction(button.dataset.action);
 async function ledgerAction(action) {
   const profile=txEl('txAccount').value;
+  const toss=profileRows[profile]?.broker==='toss' && profileRows[profile]?.mode==='api';
+  txEl('txExec').hidden=!toss;
+  txEl('txBasis').textContent=action==='executions'
+    ? '주문일 필터 · 기본 최근 7일 · 종료 주문별 체결 요약(KST) · 원장 합산 제외'
+    : toss ? '결제일 필터 · 미결제는 예정일 기준 · 매매일은 토스 체결 조회에서 확인하세요.'
+    : '한투는 주문일 기준 누적 체결량, CSV와 수동 거래는 입력일 기준입니다.';
   if(!profile) return status('txStatus','등록된 계좌를 선택하세요.');
   const controls=document.querySelectorAll('#tx input,#tx select,#tx button,#tx textarea,nav button');
   controls.forEach(el=>el.disabled=true);
@@ -186,7 +192,7 @@ async function ledgerAction(action) {
     }
     const value=await api('/api/ledger',data);
     txEl('txInfo').textContent='기초잔고 기준 시각 · '+(value.baseline||'등록 대기');
-    for(const r of value.rows) addCells(txEl('txRows'),[r.day,r.kind,r.symbol,r.quantity,r.currency,r.amount,r.state,r.source]);
+    for(const r of value.rows) addCells(txEl('txRows'),[r.trade,r.settlement,r.kind,r.symbol,r.quantity,r.currency,r.amount,r.state,r.source]);
     status('txStatus',value.rows.length+'건 · 검증 대기');
     if(value.result) {
       const r=value.result;

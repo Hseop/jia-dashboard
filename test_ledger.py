@@ -152,3 +152,24 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(issues()["failed_days"], 5)
         self.record("kis", [])
         self.assertNotIn("failed_days", issues())
+
+    def test_toss_order_and_settlement_have_independent_dates(self):
+        import ledger_web
+        row = dict(day="2026-01-06", kind="BUY", symbol="XYZ", quantity="1",
+                   currency="USD", amount="2", state="settled", source="toss")
+        display = ledger_web.display_row(row)
+        self.assertIsNone(display["trade"])
+        self.assertEqual(display["settlement"], row["day"])
+
+        def orders(*args, **kwargs):
+            kwargs["on_page"]([dict(side="BUY", status="FILLED", symbol="XYZ", currency="USD",
+                                    execution=dict(filledAt="2026-01-02T19:00:00+00:00"))])
+            return {"status": "complete"}
+
+        profile = dict(broker="toss", mode="api", environment="real", id="test")
+        with patch.object(ledger.app, "keychain", return_value="synthetic"), patch.object(
+                ledger.p1_probe, "walk_toss", side_effect=orders):
+            summary = ledger_web.execution_rows(profile, None, None)[0]
+        self.assertEqual(summary["trade"], "2026-01-03")
+        self.assertIsNone(summary["settlement"])
+        self.assertEqual(self.visible(), [])

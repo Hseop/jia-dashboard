@@ -50,6 +50,43 @@ def save(db, pid, data):
         db.execute("INSERT OR REPLACE INTO baseline VALUES(?,?,?)", (pid, at.isoformat(), len(positions)))
 
 
+def execution_rows(profile, start, end):
+    """Order summaries are display-only and never joined to settlement rows."""
+    if profile["broker"] != "toss" or profile["mode"] != "api" or profile["environment"] != "real":
+        raise app.LabError("토스 실전 계좌를 선택하세요")
+    end = end or datetime.now(KST).date()
+    start = start or end - timedelta(days=6)
+    if start > end or (end - start).days > 89:
+        raise app.LabError("주문일 기준 최대 90일을 선택하세요")
+    secret = {key: app.keychain("get", profile["id"], key) for key in ("key", "secret", "account")}
+    rows = []
+
+    def collect(page):
+        for order in page:
+            execution = order.get("execution") or {}
+            if execution.get("filledAt"):
+                rows.append(dict(trade=timestamp(execution["filledAt"]).date().isoformat(),
+                                 settlement=execution.get("settlementDate"), kind=order["side"],
+                                 symbol=order["symbol"], quantity=execution.get("filledQuantity"),
+                                 amount=execution.get("filledAmount"), currency=order["currency"],
+                                 state=order["status"], source="종료 주문"))
+
+    result = ledger.p1_probe.walk_toss(secret, "/api/v1/orders",
+        {"status": "CLOSED", "from": str(start), "to": str(end), "limit": 100},
+        max_pages=100, on_page=collect)
+    if result["status"] != "complete":
+        raise app.LabError("종료 주문 조회 미완료 · 기간을 줄여 주세요")
+    return rows
+
+
+def display_row(row):
+    values = {k: row[k] for k in ("kind","symbol","quantity","currency","amount","state","source")}
+    toss = row["source"] in ("toss", "toss_pending")
+    values["trade"] = None if toss else row["day"]
+    values["settlement"] = row["day"] if toss else None
+    return values
+
+
 def handle(data):
     pid = data["profile"]
     profile = next((p for p in app.all_profiles() if p["id"] == pid and p["authorized"]), None)
@@ -77,6 +114,8 @@ def handle(data):
             result = run(db, profile, baseline[0])
         args = Namespace(profile=pid, history=False, owner=None, broker=None, account=None,
                          symbol=None, kind=None, currency=None, start=str(start or ""), end=str(end or ""))
-        rows = [{k: row[k] for k in ("day","kind","symbol","quantity","currency","amount","state","source")}
-                for row in ledger.entries(db, {pid: profile}, args)]
+        if action == "executions":
+            rows = execution_rows(profile, start, end)
+        else:
+            rows = [display_row(row) for row in ledger.entries(db, {pid: profile}, args)]
         return dict(rows=rows, baseline=baseline[0] if baseline else None, result=result)

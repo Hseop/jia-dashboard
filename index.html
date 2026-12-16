@@ -6,7 +6,7 @@
 <section id="tx" class="card" hidden><h2>거래내역</h2>
 <label>계좌 · 명의자<select id="txAccount"></select></label>
 <div class="grid"><label>시작일<input type="date" id="txStart"></label><label>종료일<input type="date" id="txEnd"></label></div>
-<button data-action="list">조회</button> <button data-action="sync">거래 동기화</button>
+<button data-action="list">원장 조회</button> <button data-action="sync">거래 동기화</button> <button id="txExec" data-action="executions" hidden>토스 체결 조회</button><p id="txBasis"></p>
 <p id="txInfo"></p><details><summary>기초잔고 등록</summary>
 <label>기준 시각 (한국시간)<input id="txAt" type="datetime-local"></label>
 <label>원화 예수금<input id="txKrw" type="number" step="any"></label><label>달러 예수금<input id="txUsd" type="number" step="any"></label>
@@ -15,7 +15,7 @@
 <button data-action="opening">기초잔고 저장</button></details>
 <details><summary>CSV 가져오기</summary><p>UTF-8 · day,kind,currency,symbol,quantity,amount</p><input type="file" id="txFile" accept=".csv"><button data-action="csv">가져오기</button></details>
 <button data-action="compare">잔고 검산</button><p role="status" id="txStatus"></p><pre id="txReport"></pre>
-<div class="table-wrap"><table><thead><tr><th>기준일</th><th>유형</th><th>종목</th><th>수량</th><th>통화</th><th>금액</th><th>상태</th><th>출처</th></tr></thead><tbody id="txRows"></tbody></table></div></section>
+<div class="table-wrap"><table><thead><tr><th>체결·주문·입력일</th><th>결제일(미결제는 예정)</th><th>유형</th><th>종목</th><th>수량</th><th>통화</th><th>금액</th><th>상태</th><th>출처</th></tr></thead><tbody id="txRows"></tbody></table></div></section>
 <div id="portfolioPage"><div class="grid"><section class="card"><h2>연결 프로필 만들기</h2><form id="profileForm" autocomplete="off">
 <label>명의자 구분</label><select name="relation"><option value="self">본인</option><option value="family">가족</option></select>
 <label>명의자 표시 이름</label><input name="owner_label" maxlength="50" placeholder="예: 본인 / 배우자">
