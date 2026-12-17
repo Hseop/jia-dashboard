@@ -32,7 +32,7 @@ def trusted_host(value):
         return False
     if host in ("127.0.0.1", "localhost", "::1"):
         return port == PORT
-    return bool(host and host.endswith(".ts.net") and port in (None, 443))
+    return bool(host and host.endswith(".ts.net") and host == os.getenv("JIA_TAILSCALE_HOST") and port in (None, 443))
 
 
 def connect():
@@ -211,6 +211,8 @@ def delete_profile(data):
         db.commit()
     from ledger import purge_profile
     purge_profile(profile_id)
+    import daily
+    daily.purge(HOME, profile_id)
     return {"state": "deleted_local"}
 
 
@@ -738,7 +740,7 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(data, dict): raise LabError("입력 형식 오류")
             if self.path in ("/api/ledger", "/api/profiles/update", "/api/profiles/delete", "/api/toss-select"):
                 from ledger_web import gate, handle
-                if not gate.acquire(False):
+                if not gate.acquire(timeout=45):
                     raise LabError("동기화 또는 계좌 변경 진행 중입니다. 잠시 후 재시도하세요")
                 try:
                     result = {"/api/ledger": handle, "/api/profiles/update": update_profile,
@@ -747,30 +749,47 @@ class Handler(BaseHTTPRequestHandler):
                     raise LabError("기준 시각, 잔고 또는 CSV 형식과 중복을 확인하세요") from None
                 finally:
                     gate.release()
-            elif self.path == "/api/profiles": result = add_profile(data)
-            elif self.path == "/api/check": result = check_profile(data)
+            elif self.path == "/api/macro":
+                import macro
+                result = macro.observations()
             elif self.path == "/api/mock": result = mock_check()
-            elif self.path == "/api/toss-accounts": result = {"accounts": toss_accounts(str(data.get("id", "")))}
-            elif self.path == "/api/manual-trades": result = add_trade(data)
-            elif self.path == "/api/manual-trades/delete": result = delete_trade(data)
-            elif self.path == "/api/manual-cash": result = save_manual_cash(data)
-            elif self.path == "/api/manual-holdings": result = save_manual_holding(data)
-            elif self.path == "/api/manual-holdings/delete": result = delete_manual_holding(data)
-            elif self.path == "/api/manual-confirm": result = confirm_manual_account(data)
-            elif self.path == "/api/broker-app-check": result = save_broker_app_check(data)
-            elif self.path == "/api/portfolio": result = portfolio_data()
+            elif self.path in ("/api/portfolio","/api/market","/api/settings","/api/history","/api/flow"):
+                import collector, sys
+                try:
+                    result = collector.dashboard(sys.modules[__name__], self.path, data)
+                except (TypeError, KeyError, ValueError, ArithmeticError):
+                    raise LabError("입력 형식 또는 조회 가능한 기록을 확인하세요") from None
             else:
-                self.send_json(404, {"error": "찾을 수 없습니다"})
-                return
+                from ledger_web import gate
+                with gate:
+                    if self.path == "/api/profiles": result = add_profile(data)
+                    elif self.path == "/api/check": result = check_profile(data)
+                    elif self.path == "/api/toss-accounts": result = {"accounts": toss_accounts(str(data.get("id", "")))}
+                    elif self.path == "/api/manual-trades": result = add_trade(data)
+                    elif self.path == "/api/manual-trades/delete": result = delete_trade(data)
+                    elif self.path == "/api/manual-cash": result = save_manual_cash(data)
+                    elif self.path == "/api/manual-holdings": result = save_manual_holding(data)
+                    elif self.path == "/api/manual-holdings/delete": result = delete_manual_holding(data)
+                    elif self.path == "/api/manual-confirm": result = confirm_manual_account(data)
+                    elif self.path == "/api/broker-app-check": result = save_broker_app_check(data)
+                    else:
+                        self.send_json(404, {"error": "찾을 수 없습니다"})
+                        return
             self.send_json(200, result)
-        except (LabError, ValueError, json.JSONDecodeError) as exc:
+        except LabError as exc:
             self.send_json(400, {"error": str(exc)})
+        except (ValueError, TypeError, KeyError):
+            self.send_json(400, {"error": "입력 형식 오류"})
         except Exception:
             self.send_json(500, {"error": "처리 실패. 로컬 앱 상태를 확인하세요"})
 
 
 if __name__ == "__main__":
+    import sys, threading
+    sys.modules["app"] = sys.modules[__name__]
+    import collector
     connect().close()
     server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
-    print("JIA Connection Lab: http://127.0.0.1:" + str(PORT))
+    print("JIA Dashboard: http://127.0.0.1:" + str(PORT))
+    threading.Thread(target=collector.worker, args=(sys.modules[__name__],), daemon=True).start()
     server.serve_forever()
