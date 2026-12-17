@@ -3,6 +3,7 @@ from contextlib import closing
 from time import monotonic, sleep
 
 import daily
+import sqlite3
 import ledger
 import ledger_snapshot
 from ledger_web import gate
@@ -85,6 +86,10 @@ def dashboard(app, path, data):
             daily.attest(app.HOME,data)
         if path == "/api/portfolio":
             result = collect(app)
+            try:
+                result["marks"] = performance.daily_marks(app.HOME, result)
+            except (ValueError, KeyError, TypeError, ArithmeticError, OSError, sqlite3.Error):
+                result["marks"] = None
             result["risk"] = monitor.exposure(result)
             result["risk"]["basket"] = monitor.look_through(result["risk"],monitor.preferences(app.HOME)["notes"])
             return result

@@ -183,3 +183,44 @@ def dividends(db, profiles, today):
         amounts[pid,day[:7],currency]+=D(amount)
     return dict(months=[[pid,month,c,str(value)] for (pid,month,c),value in sorted(amounts.items())],
                 pending=dict(pending))
+
+
+def daily_marks(home, data):
+    """Compare held lots to the last saved KST valuation yesterday, including FX."""
+    import daily
+    import json
+    from datetime import datetime, timedelta
+    from collections import Counter
+    today = datetime.fromisoformat(data["as_of"].replace("Z", "+00:00")).astimezone(daily.KST).date()
+    with daily.storage(home) as db:
+        row = db.execute("SELECT at,fx,detail FROM valuation WHERE day=?",
+                         ((today - timedelta(days=1)).isoformat(),)).fetchone()
+    if not row:
+        return None
+    at, fx, detail = row
+    previous = json.loads(detail)
+    def key(p):
+        return p["profile_id"], p["currency"], p["symbol"]
+    counts = Counter(map(key, data["positions"]))
+    stale = {a["profile_id"] for a in data["accounts"] if a.get("stale")}
+    out = []
+    for p in data["positions"]:
+        pid, c, symbol = key(p)
+        if pid in stale or counts[key(p)] != 1 or c not in ("USD", "KRW"):
+            continue
+        matches = [x for x in previous.get(pid, {}).get("positions") or []
+                   if x["currency"] == c and x["symbol"] == symbol]
+        if len(matches) != 1:
+            continue
+        old = matches[0]
+        if any(x.get("stale") or x.get("balance_status") == "needs_confirmation"
+               or x.get("market_value") is None for x in (p, old)):
+            continue
+        q, q0, price, base, rate, prior = (D(str(v or 0)) for v in (
+            p.get("quantity"), old.get("quantity"), p.get("last_price"), old.get("last_price"),
+            data["totals"]["fx_rate"] if c == "USD" else 1, fx if c == "USD" else 1))
+        if q != q0 or min(q, price, base, rate, prior) <= 0:
+            continue
+        out.append(dict(profile=pid, currency=c, symbol=symbol, basis=str(q*base*prior),
+                        change=str(q*(price*rate-base*prior)), local=float(price/base-1)))
+    return dict(at=at, rows=out)

@@ -103,6 +103,29 @@ class DashboardTests(unittest.TestCase):
         maintenance.restore(folder)
         self.assertEqual(len(daily.history(self.home)),1)
 
+    def test_daily_marks_kst_fx_and_missing_positions(self):
+        p = dict(profile_id="a", currency="USD", symbol="XYZ", quantity="2",
+                 last_price="10", market_value="20")
+        a = dict(profile_id="a", positions=[p])
+        data = dict(as_of="2025-02-01T14:50:00Z", accounts=[a], positions=[p],
+                    errors=[], totals=dict(status="partial", observed_securities_krw="20000", fx_rate="1000"))
+        daily.record(self.home, data)
+        self.assertIsNone(performance.daily_marks(self.home, data))
+        data["as_of"] = "2025-02-01T15:02:00Z"
+        p.update(last_price="11", market_value="22")
+        data["totals"]["fx_rate"] = "1100"
+        row, = performance.daily_marks(self.home, data)["rows"]
+        self.assertEqual((row["change"], row["basis"]), ("4200", "20000"))
+        self.assertAlmostEqual(row["local"], .1)
+        for change in [dict(quantity="1"), dict(profile_id="b"), dict(stale=True),
+                       dict(market_value=None), dict(balance_status="needs_confirmation")]:
+            self.assertFalse(performance.daily_marks(self.home, dict(data, positions=[dict(p, **change)]))["rows"])
+        self.assertFalse(performance.daily_marks(self.home, dict(data, positions=[p,p]))["rows"])
+        data["totals"]["fx_rate"] = None
+        self.assertFalse(performance.daily_marks(self.home, data)["rows"])
+        data["as_of"] = "2025-02-03T00:02:00Z"
+        self.assertIsNone(performance.daily_marks(self.home, data))
+
     def test_currency_attribution(self):
         for day,price,rate in [("01","10","1000"),("02","11","1100")]:
             row=dict(symbol="A",currency="USD",quantity="2",last_price=price,market_value="20")
