@@ -1,0 +1,142 @@
+from datetime import date,timedelta
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+import app
+import daily
+import ledger
+import ledger_web
+import maintenance
+import monitor
+import performance
+import statement_close
+
+
+class DashboardTests(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+        override = patch.object(app,"HOME",self.home)
+        override.start()
+        self.addCleanup(override.stop)
+
+    def record(self, day, nav="100", stale=False, pid="test"):
+        return daily.record(self.home, dict(as_of=day,errors=[],accounts=[dict(profile_id=pid,stale=stale)],
+            totals=dict(status="calculated" if nav else "partial",equity_krw=nav,fx_rate="1",observed_securities_krw="90")))
+
+    def test_day_rollover_preservation_and_purge(self):
+        self.record("2020-01-01T15:00:00Z")
+        self.assertFalse(self.record("2020-01-01T15:01:00Z",None))
+        self.assertFalse(self.record("2020-01-01T15:02:00Z",stale=True))
+        self.assertEqual(daily.history(self.home)[0]["day"],"2020-01-02")
+        with self.assertRaises(app.LabError):
+            ledger_web.guard_identity("test")
+        daily.purge(self.home,"test")
+        self.assertFalse(daily.history(self.home))
+
+    def test_attestation_and_invalidation(self):
+        a,b="2020-01-01T15:00:00Z","2020-01-02T15:00:00Z"
+        self.record(a)
+        self.record(b,"150")
+        self.assertIsNone(performance.returns(daily.history(self.home)))
+        data=dict(day="2020-01-03",prior=a,at=b,flow="50",checked=True)
+        daily.attest(self.home,data)
+        self.assertEqual(performance.returns(daily.history(self.home))["twr"],0)
+        self.record("2020-01-02T15:01:00Z","155",pid="other")
+        self.assertIsNone(daily.history(self.home)[1]["flow"])
+        with self.assertRaises(ValueError):
+            daily.attest(self.home,data)
+
+    def test_linking_drawdown_and_annualization(self):
+        start=date(2021,1,1)
+        rows=[dict(day=str(start+timedelta(days=i)),nav=str(v),flow=str(f))
+              for i,(v,f) in enumerate([(100,0),(210,100),(105,0)])]
+        result=performance.returns(rows)
+        self.assertAlmostEqual(result["twr"],-.45)
+        self.assertAlmostEqual(result["mdd"],-.5)
+        self.assertEqual(result["profit"],"-95")
+        self.assertIsNone(performance.returns(rows[::2]))
+        self.assertAlmostEqual(performance.xirr([(start,-100),(start+timedelta(days=365),110)]),.1)
+        self.assertIsNone(performance.xirr([(start,-100),(start,50),(start,-10),(start,90)]))
+
+    def test_statement_approval_and_revocation(self):
+        db=ledger.connect()
+        self.addCleanup(db.close)
+        profile={"id":"p","mode":"manual"}
+        for day,cash,quantity,cost in [("01","100","2","20"),("03","90","3","45")]:
+            ledger_web.save(db,"p",dict(at="2021-01-"+day+"T00:00:00+09:00",complete=True,KRW=cash,USD="0",
+                positions=[dict(symbol="A",currency="KRW",quantity=quantity,cost=cost)]))
+        header=b"day,kind,currency,symbol,quantity,amount\n"
+        ledger.import_data(db,"p",header+b"2021-01-01,BUY,KRW,A,2,-40\n2021-01-02,SELL,KRW,A,1,30")
+        args=db,profile,date(2021,1,1),date(2021,1,3)
+        result=statement_close.verify(*args)
+        self.assertEqual(result["totals"]["KRW"]["realized"],"15")
+        self.assertFalse(result["confirmed"])
+        with self.assertRaises(app.LabError):
+            statement_close.verify(*args,"wrong")
+        self.assertTrue(statement_close.verify(*args,result["proof"])["confirmed"])
+        self.assertEqual(db.execute("SELECT count(*) FROM confirmed").fetchone()[0],2)
+        ledger.import_data(db,"p",header+b"2021-01-02,FEE,KRW,,,-1")
+        self.assertEqual(db.execute("SELECT count(*) FROM confirmed").fetchone()[0],0)
+        with self.assertRaises(app.LabError):
+            statement_close.verify(*args)
+
+    def test_scope_and_input(self):
+        row=dict(symbol="A",currency="USD",market_value="2")
+        result=monitor.exposure(dict(positions=[row,row,dict(row,stale=True)],totals=dict(fx_rate="1000",equity_krw=None)))
+        self.assertEqual(result["stock"],"4000")
+        self.assertEqual(result["excluded"],1)
+        self.assertIsNone(result["cash"])
+        for value in [dict(watch=["A&key=x"],notes={}),dict(watch=[],notes={"A":{"url":"x"}})]:
+            with self.assertRaises(ValueError):
+                monitor.preferences(self.home,value)
+        self.assertFalse(app.trusted_host("untrusted.ts.net"))
+
+    def test_restore(self):
+        self.record("2020-01-01T15:00:00Z")
+        folder=maintenance.backup()
+        self.assertEqual((folder/"history.sqlite3").stat().st_mode & 0o777,0o600)
+        daily.purge(self.home,"test")
+        maintenance.restore(folder)
+        self.assertEqual(len(daily.history(self.home)),1)
+
+    def test_currency_attribution(self):
+        for day,price,rate in [("01","10","1000"),("02","11","1100")]:
+            row=dict(symbol="A",currency="USD",quantity="2",last_price=price,market_value="20")
+            daily.record(self.home,dict(as_of="2020-01-"+day+"T00:00:00Z",errors=[],
+                accounts=[dict(profile_id="test",positions=[row])],
+                totals=dict(status="partial",equity_krw=None,observed_securities_krw=None,fx_rate=rate)))
+        result=performance.attribution(self.home)["rows"][0]
+        self.assertEqual(result["price"],"2000")
+        self.assertEqual(result["fx"],"2200")
+        self.assertAlmostEqual(result["krw"],.21)
+
+    def test_mixed_frequency_observations(self):
+        import macro, zipfile, io
+        stream=io.BytesIO()
+        with zipfile.ZipFile(stream,"w") as z:
+            z.writestr("daily.csv","observation_date,DGS2\n2020-01-02,2\n2020-01-03,.\n")
+            z.writestr("weekly.csv","observation_date,WALCL\n2020-01-01,9\n")
+        result=macro.parse(stream.getvalue())
+        self.assertEqual(result["DGS2"]["day"],"2020-01-02")
+        self.assertEqual(result["WALCL"]["value"],"9")
+
+    def test_scheduler_isolation(self):
+        import collector
+        with patch.object(app,"portfolio_data",return_value={"accounts":[],"as_of":"2021-01-01T00:00:00Z","totals":{}}), patch.object(daily,"record",side_effect=OSError):
+            self.assertEqual(collector.collect(app)["accounts"],[])
+            self.assertEqual(collector.state["history"],"저장 실패")
+
+    def test_look_through(self):
+        item=dict(basket={"A":"1"},multiple="1",source="fixture",as_of="2020-01-01")
+        notes={"A":item,"ETF":dict(item,multiple="-2",basket={"A":"0.5","B":"0.5"})}
+        monitor.preferences(self.home,dict(watch=[],notes=notes))
+        result=monitor.look_through(dict(ranked=[dict(symbol=s,currency="USD",value="10") for s in ("A","ETF","X")]),notes)
+        self.assertEqual(result["gross"],"30")
+        self.assertEqual(result["unclassified"],"10")
+        self.assertEqual(result["overlap"]["A"]["USD ETF"],"-10.0")
+        with self.assertRaises(ValueError):
+            monitor.validate_basket(dict(item,basket={"A":"0.9"}))
