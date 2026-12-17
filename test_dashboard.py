@@ -103,6 +103,55 @@ class DashboardTests(unittest.TestCase):
         maintenance.restore(folder)
         self.assertEqual(len(daily.history(self.home)),1)
 
+    def test_analysis_calendar_boundary_and_account_selection(self):
+        def record(day, price, quantity="3"):
+            a = dict(currency="KRW", symbol="A", quantity="2", profile_id="a",
+                     last_price=str(price), market_value=str(price*2), average_price="80")
+            b = dict(currency="USD", symbol="B", quantity=quantity, profile_id="b",
+                     last_price="10", market_value=str(int(quantity)*10), cost="20")
+            data = dict(as_of=day+"T01:00:00Z", positions=[a,b], accounts=[
+                dict(profile_id="a",positions=[a]),dict(profile_id="b",positions=[b])],
+                errors=[],totals=dict(status="partial",observed_securities_krw="1",fx_rate="1000"))
+            daily.record(self.home, data)
+            return data
+        record("2024-12-31",100)
+        record("2025-01-01",105)
+        record("2025-01-31",120)
+        record("2025-02-01",130)
+        end=record("2025-02-02",125,"4")
+        periods=performance.period_marks(self.home,end)
+        self.assertIsNone(periods["week"])
+        for key, expected in [("year","50"),("quarter","50"),("month","10"),("day","-10")]:
+            row,=periods[key]["rows"]
+            self.assertEqual((row["profile"],row["change"]),("a",expected))
+        charts=performance.chart_series(self.home)
+        jan,feb=charts["month"][-2:]
+        self.assertEqual(jan["comparison"]["all"]["change"],"40")
+        self.assertEqual(jan["comparison"]["all"]["basis"],"30200")
+        self.assertFalse(jan["comparison"]["all"]["partial"])
+        self.assertTrue(feb["comparison"]["all"]["partial"])
+        self.assertNotIn("b",feb["comparison"])
+        self.assertEqual(feb["comparison"]["a"]["change"],"10")
+        self.assertEqual(charts["year"][-1]["comparison"]["all"]["change"],"50")
+        self.assertEqual(charts["day"][2]["comparison"],{})
+
+    def test_analysis_cost_and_cash_only_count_eligible_amounts(self):
+        accounts={"one":dict(cash={"KRW":dict(status="entered",amount="12"),
+                                  "USD":dict(status="reported",amount="5")},
+                             buying_power={"KRW":dict(amount="999")},
+                             positions=[dict(currency="KRW",market_value="70",average_price="30",quantity="2"),
+                                        dict(currency="USD",market_value="10",cost="8"),
+                                        dict(currency="KRW",market_value="90",balance_status="needs_confirmation")]),
+                  "two":dict(cash={"KRW":dict(status="needs_confirmation",amount="55")},
+                             positions=[dict(currency="KRW",market_value="20")])}
+        assets,costs=performance._asset_totals(accounts,"1000")
+        self.assertEqual(assets,{"one":"15082","two":"20","all":"15102"})
+        self.assertEqual(costs,{"one":"13072"})
+        accounts["two"]["stale"]=True
+        assets,costs=performance._asset_totals(accounts,None)
+        self.assertEqual(assets,{"one":"82","all":"82"})
+        self.assertEqual(costs,{"one":"72","all":"72"})
+
     def test_daily_marks_kst_fx_and_missing_positions(self):
         p = dict(profile_id="a", currency="USD", symbol="XYZ", quantity="2",
                  last_price="10", market_value="20")

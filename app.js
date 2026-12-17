@@ -175,7 +175,7 @@ function renderPortfolio(data){
   status('portfolioStatus',data.errors.length?`일부 조회 미완료: ${data.errors.map(x=>(profileNames[x.profile_id]||'시세')+' '+x.message).join('; ')}`:`조회 완료 · ${data.as_of}`);
 }
 document.getElementById('portfolioFilter').addEventListener('change',changeScope);
-let portfolioBusy=false;
+let portfolioBusy=false,analysisFailure='';
 let lastPortfolioRefresh=0;
 let portfolioQueued=false;
 async function loadPortfolio(){
@@ -191,9 +191,13 @@ async function loadPortfolio(){
     for(const p of Object.values(profileRows))filter.add(new Option(p.label,p.id));
     filter.value=profileRows[previous]?previous:'';drawOverview();renderPortfolio(data);drawRisk();
     if(view==='dividend')loadDividends();
-    try{await updateHistory()}catch{status('caption','일별 기록을 불러오지 못했습니다.',true)}
-  }catch(error){status('portfolioStatus',error.message,true);status('fresh','갱신 실패 · 기존 표시값은 참고용',true)}
-  finally{txEl('reload').disabled=false;portfolioBusy=false;if(portfolioQueued){portfolioQueued=false;loadPortfolio()}}
+    analysisFailure='';
+    try{await updateHistory()}catch{
+      analysisFailure='기록 갱신 실패 · 이전 차트는 참고용입니다.';
+      status('fresh',analysisFailure,true);
+    }
+  }catch(error){analysisFailure='갱신 실패 · 기존 표시값은 참고용';status('portfolioStatus',error.message,true);status('fresh',analysisFailure,true)}
+  finally{txEl('reload').disabled=false;portfolioBusy=false;drawAnalysis();if(portfolioQueued){portfolioQueued=false;loadPortfolio()}}
 }
 document.getElementById('loadPortfolio').addEventListener('click',loadPortfolio);
 setInterval(()=>{if(!document.hidden&&Date.now()-lastPortfolioRefresh>=10*60*1000)loadPortfolio()},60*1000);
@@ -328,7 +332,11 @@ const kst=v=>v?new Date(v).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'}):'—'
 function node(tag,value){
   const el=document.createElement(tag);el.textContent=value;return el;
 }
-function route(page){
+function route(page,pop=false){
+  if(!analysis.hidden){
+    if(!pop)history.replaceState(null,'',location.pathname);
+    view='home';analysis.hidden=true;
+  }
   for(const button of document.querySelectorAll('nav button')){
     const active=button.dataset.page===page;
     txEl(button.dataset.page).hidden=!active;
@@ -348,13 +356,12 @@ function route(page){
   if(page==='market'&&book)loadQuotes();
 }
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>route(b.dataset.page));
-route('overview');
 document.documentElement.classList.toggle('light',localStorage.theme==='light');
 txEl('theme').onclick=()=>{localStorage.theme=document.documentElement.classList.toggle('light')?'light':'dark';if(portfolioCache)drawOverview()};
 txEl('reload').onclick=loadPortfolio;
 // The selected account is shared by the summary, chart, table and balance details.
 const scope=()=>txEl('portfolioFilter').value;
-let range='day',offset=0,currentRows=[];
+let currentRows=[];
 const amountText=(n,digits=2)=>n==null?'—':Number(n).toLocaleString('ko-KR',{maximumFractionDigits:digits});
 const signed=n=>n==null?'—':(n>0?'+':'')+won(n);
 const tone=n=>n>0?'up':n<0?'down':'';
@@ -391,7 +398,7 @@ for(const b of txEl('dock').children)b.onclick=()=>{
   if(page==='search'){
     route('overview');txEl('tools').hidden=false;txEl('search').focus();txEl('tools').scrollIntoView({block:'center'});return;
   }
-  if(page==='overview'){switchView('home');txEl('clearSearch').click()}
+  if(page==='overview'){if(!analysis.hidden)return closeAnalysis();txEl('clearSearch').click()}
   if(page==='portfolioPage')registration('accounts');
   route(page);
 };
@@ -420,7 +427,7 @@ function drawAccounts(){
       won(amount)+(nav==null&&amount!=null?' · 소계':''));
     if(showReturns)result.className=tone(gain);
     b.append(icon,title,result);b.setAttribute('aria-pressed',String(scope()===id));
-    b.onclick=()=>{drawer.close();txEl('portfolioFilter').value=id;changeScope();route('overview')};
+    b.onclick=()=>{drawer.close();txEl('portfolioFilter').value=id;changeScope();if(analysis.hidden)route('overview')};
     row.append(b);
     if(id){
       const edit=node('button','•••');edit.setAttribute('aria-label',opt.text+' 편집');
@@ -449,25 +456,6 @@ function drawSummary(selected){
     money.append(line);
   }
 }
-function configureMeasure(){
-  const assets=view==='assets',id=scope(),select=txEl('measure');
-  for(const opt of select.options){
-    opt.hidden=['stocks','nav'].includes(opt.value)!==assets;
-    opt.disabled=!!id&&!['marks','stocks'].includes(opt.value);
-  }
-  if(!select.selectedOptions.length||select.selectedOptions[0].hidden||select.selectedOptions[0].disabled)
-    select.value=assets?'stocks':'marks';
-}
-function switchView(v){
-  view=v;offset=0;
-  for(const btn of txEl('analysisTabs').children)btn.setAttribute('aria-pressed',String(btn.dataset.view===v));
-  txEl('mix').hidden=v!=='mix';
-  txEl('chartPanel').hidden=!['gain','assets'].includes(v);
-  txEl('divPanel').hidden=v!=='dividend';
-  if(v==='dividend')loadDividends();
-  if(portfolioCache){configureMeasure();drawChart();drawMix()}
-}
-for(const b of txEl('analysisTabs').children)b.onclick=()=>switchView(view===b.dataset.view?"home":b.dataset.view);
 function priceMode(yes){
   showPrices=yes;
   txEl('values').setAttribute('aria-pressed',String(!yes));txEl('quotesView').setAttribute('aria-pressed',String(yes));
@@ -573,6 +561,7 @@ txEl('divCurrency').onchange=txEl('divYear').onchange=drawDividends;
 
 function groupPositions(data,id){
   const groups=new Map();
+  const byProfile=new Map((data.marks?.rows||[]).map(m=>[[m.profile,m.currency,m.symbol].join(':'),m]));
   for(const row of data.positions){
     if(id&&row.profile_id!==id)continue;
     const key=row.currency+'-'+row.symbol;
@@ -592,7 +581,7 @@ function groupPositions(data,id){
     const price=quote?.last_price??null;
     const invested=total(priced.map(p=>p.cost!=null?Number(p.cost)*rate:
       p.average_price!=null&&p.quantity!=null?Number(p.average_price)*Number(p.quantity)*rate:null));
-    const marks=rows.map(p=>data.marks?.rows.find(m=>m.profile===p.profile_id&&m.symbol===symbol&&m.currency===currency));
+    const marks=rows.map(p=>byProfile.get([p.profile_id,currency,symbol].join(':')));
     const day=total(marks.map(m=>m?.change)),dayBase=total(marks.map(m=>m?.basis));
     const local=marks[rows.indexOf(quote)]?.local;
     return {key,rows,symbol,currency,day,dayBase,local,quoteProfile:quote?.profile_id,invested,return:invested>0&&profit!=null?profit/invested:null,name:stockLabel(symbol,currency,rows[0].name),quantity,price,value,profit,
@@ -635,7 +624,7 @@ function drawOverview(){
   const hero=cards.firstElementChild,panel=txEl('cashBreakdown');
   hero.tabIndex=0;hero.setAttribute('role','button');hero.setAttribute('aria-controls','cashBreakdown');
   hero.setAttribute('aria-expanded',String(!panel.hidden));
-  const caption=hero.querySelector('small'),title=caption.textContent;
+  const caption=hero.querySelector('small');
   caption.textContent=equity==null?'소계 · 미확인 잔고 제외':'';
   hero.append(caption);
   cards.classList.toggle('expanded',!panel.hidden);
@@ -654,12 +643,11 @@ function drawOverview(){
   txEl('caveats').hidden=!alerts.childNodes.length;
   txEl('addFirst').hidden=Object.keys(profileRows).length>0;
   status('reviewLabel','확인할 잔고 및 연결 상태 ('+alerts.childNodes.length+')');
-  configureMeasure();
   if(view==='dividend')drawDividends();
-  drawTable();drawMix();drawChart();
+  drawTable();drawAnalysis();
 }
 function changeScope(){
-  offset=0;txEl('search').value='';
+  txEl('search').value='';allocationKey=null;
   renderPortfolio(portfolioCache);drawOverview();
 }
 function drawTable(){
@@ -709,124 +697,358 @@ function drawTable(){
   }
   if(!rows.length)body.append(node('p',query?'일치하는 종목이 없습니다.':'보유종목이 없습니다. 계좌·종목 등록에서 추가하세요.'));
 }
-const swatches=['#108575','#5286dc','#f1af4b','#9b80dc','#eb8177','#8193a6'];
-function drawMix(){
-  const canvas=txEl('ring'),ctx=canvas.getContext('2d'),list=txEl('legend'),split=txEl('split').value;
-  ctx.clearRect(0,0,360,360);list.replaceChildren();
-  const parts=new Map();
-  for(const x of portfolioCache.risk.slices){
-    if(scope()&&x.profile!==scope())continue;
-    const key=split==='account'?x.profile:split==='currency'?x.currency:x.symbol;
-    parts.set(key,(parts.get(key)||0)+Number(x.value));
-  }
-  const sorted=[...parts].filter(([,v])=>v>0).sort((a,b)=>b[1]-a[1]),sum=total(sorted.map(x=>x[1]));
-  if(!sum){list.textContent='평가액 확인 대기';return}
-  const visible=sorted;
-  let angle=-Math.PI/2;
-  for(const [i,[key,value]] of visible.entries()){
-    const label=key==null?'기타':split==='account'?profileNames[key]:split==='symbol'?currentRows.find(r=>r.symbol===key)?.name||key:key;
-    const next=angle+Math.PI*2*value/sum;
-    ctx.beginPath();ctx.arc(180,180,143,angle,next);ctx.lineWidth=54;ctx.strokeStyle=swatches[i%swatches.length];ctx.stroke();angle=next;
-    const item=node('button','');item.className='key';
-    item.onclick=()=>{
-      if(split==='account'){txEl('portfolioFilter').value=key;changeScope()}
-      else{txEl('search').value=key;drawTable()}
-      txEl('assets').scrollIntoView({block:'start',behavior:'smooth'});
-    };
-    const dot=node('i','');dot.className='dot'+(i%swatches.length);
-    const name=node('span',label);name.title=label;
-    item.append(dot,name,node('b',pct(value/sum)),node('small',won(value)));list.append(item);
-  }
-  ctx.textAlign='center';ctx.fillStyle=getComputedStyle(canvas).color;ctx.font='bold 52px system-ui';ctx.fillText(sorted.length,180,184);
-  ctx.font='26px system-ui';ctx.fillText({symbol:'종목',currency:'통화',account:'계좌'}[split],180,224);
+// Analysis has one browser history entry. Moving between tabs replaces that entry.
+const analysis=txEl('analysis');
+const panels={gain:'gainPage',assets:'trendPage',mix:'mixPage'};
+const selections={gainPeriods:'day',intervals:'month',chartMode:'rate',windows:'30',mixBy:'symbol'};
+let calendarCursor=null,allocationKey=null;
+history.scrollRestoration='manual';
+function pressed(id,key){
+  for(const b of txEl(id).children)b.setAttribute('aria-pressed',String(b.dataset.key===key));
 }
-function drawChart(){
-  if(!portfolioCache||txEl('overview').hidden||txEl('chartPanel').hidden)return;
-  const plot=txEl('plot'),metric=txEl('measure').value;
-  plot.replaceChildren();
-  const history=book?.charts?.[range]||[];
-  const size=plot.clientWidth<440?6:10;
-  const end=Math.max(0,history.length-offset);
-  const points=history.slice(Math.max(0,end-size),end).map(p=>({
-    stamp:p.end,
-    label:range==='year'?p.end.slice(0,4):range==='month'?p.end.slice(2,7):p.end.slice(5),
-    title:p.start===p.end?p.end:p.start+' ~ '+p.end,
-    value:['stocks','marks'].includes(metric)?p[metric]?.[scope()||'all']:p[metric]
-  }));
-  txEl('paging').hidden=history.length<=size;
-  txEl('older').disabled=end<=size;txEl('newer').disabled=!offset;
-  const firstDay=metric==='marks'&&history.length<=1&&range==='day';
-  const bars=firstDay?currentRows.filter(x=>x.profit!=null).sort((a,b)=>Math.abs(b.profit)-Math.abs(a.profit)).slice(0,size).map(x=>({label:x.name,title:x.name,value:x.profit})):points;
-  const values=bars.filter(p=>p.value!=null).map(p=>Number(p.value));
-  const periodName={day:'일간',week:'주간',month:'월간',year:'연간'}[range];
-  const assetMode=view==='assets';
-  const hint=assetMode?periodName+' · 마지막 '+(metric==='stocks'?'확인 주식 평가액 · 현금 제외':'전체 순자산 · 입출금 포함'):firstDay?'첫 기록 · 종목별 평가손익 (절댓값순)':metric==='marks'?periodName+' · 마지막 평가손익 · 미확인 제외':periodName+' · 순입출금 제외 · 빈칸은 미확인';
-  status('caption',hint);
-  if(!values.length){
-    plot.append(node('p',assetMode?'확인된 자산 기록이 없습니다.':metric==='marks'?'평가손익 기록을 기다리고 있습니다.':'순자산과 입출금이 확인된 기간이 없습니다.'));
-    if(!assetMode&&metric!=='marks')status('caption','더보기 → 성과 검산에서 외부 현금 흐름을 확인하세요.');
-    return;
+function openAnalysis(tab,pop=false){
+  if(!Object.hasOwn(panels,tab))return;
+  if(!pop){
+    if(analysis.hidden){
+      history.replaceState({scroll:scrollY},'',location.pathname);
+      history.pushState({analysis:true},'','#analysis/'+tab);
+    }else history.replaceState(history.state,'','#analysis/'+tab);
   }
-  const canvas=node('canvas','');canvas.tabIndex=0;
-  const w=plot.clientWidth,h=plot.clientHeight,scale=window.devicePixelRatio||1;
-  if(!w)return;
-  canvas.width=w*scale;canvas.height=h*scale;plot.append(canvas);
-  const ctx=canvas.getContext('2d');ctx.scale(scale,scale);
-  const hi=Math.max(0,...values),min=Math.min(...values);
-  const lo=assetMode?min-Math.max(1,(hi-min)*.15):Math.min(0,min);
-  const y=v=>20+(hi-v)/(hi-lo||1)*(h-60);
-  const step=w/bars.length,bw=Math.min(38,step*.56);
-  const style=getComputedStyle(plot);
-  const format=v=>metric==='twr'?pct(v):assetMode?won(v):signed(v);
-  const read=i=>bars[i].title+' · '+(bars[i].value==null?'미확인':format(Number(bars[i].value)));
-  canvas.setAttribute('aria-label',bars.map((_,i)=>read(i)).join(', '));
-  ctx.fillStyle=style.getPropertyValue('--edge');ctx.fillRect(0,y(assetMode?lo:0),w,1);
-  if(assetMode){
-    ctx.strokeStyle=style.getPropertyValue('--accent');ctx.lineWidth=2.5;
+  view=tab;
+  txEl('overview').hidden=true;analysis.hidden=false;
+  for(const [key,id] of Object.entries(panels))txEl(id).hidden=key!==view;
+  pressed('views',tab);drawAnalysis();
+  analysis.querySelector('h1').focus({preventScroll:true});window.scrollTo(0,0);
+}
+function closeAnalysis(){
+  if(history.state?.analysis)history.back();
+  else route('overview');
+}
+function restorePage(){
+  const tab=location.hash.split('/')[1];
+  if(location.hash.startsWith('#analysis/')&&Object.hasOwn(panels,tab)){
+    route('overview',true);openAnalysis(tab,true);
+  }else{
+    const y=history.state?.scroll||0;
+    route('overview',true);window.scrollTo(0,y);
+  }
+}
+window.addEventListener('popstate',restorePage);
+txEl('analysisBack').onclick=closeAnalysis;
+txEl('analysisScope').onclick=()=>txEl('choose').click();
+txEl('explain').onclick=()=>{
+  const el=txEl('analysisInfo');el.hidden=!el.hidden;
+  txEl('explain').setAttribute('aria-expanded',String(!el.hidden));
+};
+txEl('verifyReturns').onclick=()=>route('performance');
+for(const b of txEl('analysisTabs').children)b.onclick=()=>openAnalysis(b.dataset.view);
+for(const b of txEl('views').children)b.onclick=()=>openAnalysis(b.dataset.key);
+for(const id of Object.keys(selections)){
+  pressed(id,selections[id]);
+  for(const b of txEl(id).children)b.onclick=()=>{
+    selections[id]=b.dataset.key;pressed(id,selections[id]);
+    if(id==='intervals')calendarCursor=null;
+    if(id==='mixBy')allocationKey=null;
+    drawAnalysis();
+  };
+}
+txEl('gainDetails').onclick=()=>{
+  const rows=txEl('gainRows');rows.hidden=!rows.hidden;
+  txEl('gainDetails').setAttribute('aria-expanded',String(!rows.hidden));
+};
+txEl('assetMode').onchange=drawAnalysis;
+function drawAnalysis(){
+  if(analysis.hidden)return;
+  status('analysisScope',(profileRows[scope()]?.label||'전체')+' ⌄');
+  const warning=txEl('analysisStatus');
+  const incomplete=portfolioCache?.errors.some(e=>!scope()||!e.profile_id||scope()===e.profile_id);
+  warning.hidden=!!portfolioCache&&!!book&&!incomplete&&!analysisFailure;
+  warning.textContent=analysisFailure||(incomplete?'일부 계좌 조회 실패 · 확인된 항목만 표시':portfolioBusy?'기록 조회 중…':'기록 확인 대기');
+  if(!portfolioCache)return;
+  if(view==='gain'){drawGains();drawReturns()}
+  if(view==='assets')drawTrend();
+  if(view==='mix')drawAllocation();
+}
+function resultText(change,basis){
+  const el=node('span',signed(change));el.className='number '+tone(change);
+  if(basis>0&&change!=null)el.append(node('small','('+(change>0?'+':'')+pct(change/basis)+')'));
+  return el;
+}
+function drawGains(){
+  const period=selections.gainPeriods,overall=period==='total';
+  const marks=period==='day'?portfolioCache.marks:portfolioCache.comparisons?.[period];
+  const rows=overall||period==='day'?currentRows:groupPositions({...portfolioCache,marks},scope());
+  const list=txEl('gainRows');list.replaceChildren();
+  const changes=[],bases=[];
+  for(const r of [...rows].sort((a,b)=>b.value-a.value)){
+    const change=overall?(r.partial?null:r.profit):r.day;
+    const basis=overall?r.invested:r.dayBase;
+    if(change!=null){changes.push(change);bases.push(basis)}
+    const line=node('div','');line.className='line gainLine';
+    const icon=node('b',r.name.slice(0,2));icon.className='emblem dot'+([...r.symbol].reduce((n,c)=>n+c.charCodeAt(0),0)%5);
+    const name=node('span',r.name);name.className='name';name.title=r.name;
+    line.append(icon,name,resultText(change,basis));list.append(line);
+  }
+  const partial=changes.length!==rows.length;
+  txEl('gainTotal').replaceChildren(node('span',partial&&changes.length?'평가수익 · 일부':'평가수익'),
+    changes.length?resultText(total(changes),total(bases)):node('span','비교 대기'));
+  status('gainHint',overall?'확인된 보유분의 취득원가 대비 평가손익입니다.':
+    (marks?kst(marks.at)+' 대비 · 원화 환산':'기간 시작 직전 기록이 없습니다.')+
+    (partial?' · 수량 변경 또는 자료 부족 종목 제외':''));
+}
+function dayKey(date){return date.toISOString().slice(0,10)}
+function asDay(stamp){return new Date(stamp+'T00:00:00Z')}
+function todayKey(){return dayKey(new Date(Date.parse(portfolioCache.as_of)+9*3600000))}
+function shifted(stamp,days){return dayKey(new Date(+asDay(stamp)+days*86400000))}
+function calendar(range,anchor){
+  const year=Number(anchor.slice(0,4)),month=Number(anchor.slice(5,7));
+  const start=range==='day'?anchor.slice(0,7)+'-01':year+'-01-01';
+  const next=range==='day'?dayKey(new Date(Date.UTC(year,month,1))):(year+1)+'-01-01';
+  const slots=[];
+  if(range==='year'){
+    for(let i=year-9;i<=year;i++)slots.push({key:String(i),label:String(i)});
+  }else if(range==='month'){
+    for(let i=1;i<=12;i++)slots.push({key:year+'-'+String(i).padStart(2,'0'),label:i+'월'});
+  }else{
+    const week=range==='week';
+    const first=week?shifted(start,(8-asDay(start).getUTCDay())%7):start;
+    for(let d=first;d<next;d=shifted(d,week?7:1))slots.push({key:d,label:week?d.slice(5):Number(d.slice(8))+'일'});
+  }
+  return {slots,label:range==='day'?year+'년 '+month+'월':range==='year'?(year-9)+' – '+year+'년':year+'년'};
+}
+function slotKey(range,stamp){
+  if(range==='week')return shifted(stamp,-((asDay(stamp).getUTCDay()+6)%7));
+  return stamp.slice(0,{month:7,year:4,day:10}[range]);
+}
+function drawReturns(){
+  const range=selections.intervals,mode=selections.chartMode,latest=todayKey();
+  const data=book?.charts?.[range]||[];
+  const cursor=calendarCursor||(range==='week'?slotKey(range,latest):latest);
+  const {slots,label}=calendar(range,cursor);
+  const id=scope()||'all';
+  const values=new Map(data.map(p=>[slotKey(range,p.end),p.comparison?.[id]]));
+  for(const slot of slots){
+    const v=values.get(slot.key);
+    if(v&&Number(v.basis)>0)Object.assign(slot,{rate:v.change/v.basis,change:Number(v.change),partial:v.partial});
+  }
+  status('calendarLabel',label);
+  const step=range==='day'?1:range==='year'?120:12;
+  for(const [id,dir] of [['older',-1],['newer',1]]){
+    const b=txEl(id);
+    b.disabled=!data.length||(dir<0?slots[0].key<=slotKey(range,data[0].end):slots.at(-1).key>=slotKey(range,latest));
+    b.onclick=()=>{calendarCursor=dayKey(new Date(Date.UTC(+cursor.slice(0,4),+cursor.slice(5,7)-1+dir*step,1)));drawReturns()};
+  }
+  const title={day:'일별',week:'주별',month:'월별',year:'연별'}[range]+' 평가수익';
+  status('tableTitle',title);
+  const list=txEl('returnList');list.replaceChildren();
+  const available=slots.filter(p=>p.change!=null);
+  function row(a,b,c,v){
+    const el=node('div','');el.className='historyRow';
+    const rate=node('span',b),amount=node('span',c);
+    rate.className=amount.className=tone(v);el.append(node('span',a),rate,amount);list.append(el);
+  }
+  row(range==='week'?'시작일':'기간','수익률','수익');
+  for(const p of available.reverse())row(p.label+(p.partial?' *':''),pct(p.rate),signed(p.change),p.change);
+  const hint=available.length?'기간 직전 기록 대비 · 빈칸은 비교 대기'+(available.some(x=>x.partial)?' · * 일부 종목만 포함':''):'비교 가능한 기간 기록이 없습니다.';
+  status('returnPoint',hint);
+  drawGraph('returnPlot',slots,mode,mode==='rate'?'change':'rate',p=>status('returnPoint',
+    p.key+' · '+(p.change==null?'비교 대기':signed(p.change)+' ('+pct(p.rate)+')'+(p.partial?' · 일부':''))));
+}
+function drawTrend(){
+  const select=txEl('assetMode'),id=scope()||'all',windowKey=selections.windows;
+  select.options[2].disabled=!!scope();
+  if(scope()&&select.value==='nav')select.value='assets';
+  const mode=select.value,end=todayKey();
+  const start=windowKey==='ytd'?end.slice(0,4)+'-01-01':windowKey==='mtd'?end.slice(0,7)+'-01':shifted(end,1-Number(windowKey));
+  const records=new Map((book?.charts?.day||[]).map(r=>[r.end,r]));
+  const points=[];
+  for(let key=start;key<=end;key=shifted(key,1)){
+    const row=records.get(key);
+    const value=mode==='nav'?row?.nav:row?.[mode]?.[id];
+    const base=mode==='assets'?row?.costs?.[id]:null;
+    points.push({key,label:key.slice(5).replace('-','.'),value:value==null?null:Number(value),base:base==null?null:Number(base)});
+  }
+  const valid=points.filter(p=>p.value!=null);
+  const first=valid[0],last=valid.at(-1);
+  status('trendValue',won(last?.value));
+  const delta=txEl('trendDelta');
+  if(valid.length>=2){
+    const diff=last.value-first.value;
+    const change=node('strong',signed(diff));change.className=tone(diff);
+    delta.replaceChildren(node('span',first.label+' → '+last.label+'  '),change);
+    if(last.key!==end)delta.append(node('span',' · '+last.key+' 기준'));
+  }else delta.textContent=last?last.key+' 기준 · 비교 기록 대기':'확인된 기록이 없습니다.';
+  txEl('costKey').hidden=txEl('trendCost').hidden=mode!=='assets';
+  status('trendCost','주식 취득원가와 현금 합계  '+won(last?.base));
+  status('trendPoint','그래프를 누르면 날짜별 자산을 확인할 수 있습니다.');
+  status('trendHint',({assets:'확인된 주식과 예수금 합계입니다. 취득원가는 보유 주식의 원화 환산 원가로, 차트에는 현금을 더했습니다.',stocks:'확인된 주식 평가액만 포함합니다.',nav:'전체 계좌 순자산을 산출할 수 있는 날만 표시합니다.'})[mode]+' 입출금과 계좌 구성 변화가 포함된 자산 증감입니다.');
+  drawGraph('trendPlot',points,'value','base',p=>status('trendPoint',p.key+' · 자산 '+won(p.value)+(p.base!=null?' · 원가와 현금 '+won(p.base):'')));
+}
+
+// Missing calendar slots break the line. Never interpolate an unobserved return.
+function drawGraph(id,points,metric,overlay,read){
+  const canvas=txEl(id),w=canvas.clientWidth,h=canvas.clientHeight;
+  if(!w||!h)return;
+  const scale=window.devicePixelRatio||1,ctx=canvas.getContext('2d');
+  canvas.width=Math.round(w*scale);canvas.height=Math.round(h*scale);ctx.scale(scale,scale);
+  const css=getComputedStyle(canvas),color=k=>css.getPropertyValue('--'+k).trim();
+  const trend=metric==='value',left=22,right=w-23,top=20,bottom=h-30;
+  const vals=points.map(p=>p[metric]).filter(v=>v!=null);
+  const others=points.map(p=>p[overlay]).filter(v=>v!=null);
+  const max=Math.max(1e-8,...vals.map(Math.abs)),otherMax=Math.max(1e-8,...others.map(Math.abs));
+  const high=trend?Math.max(...vals,...others,0):max;
+  const low=trend?Math.min(...vals,...others,high):-max;
+  const pad=trend?Math.max(1,(high-low)*.12):0;
+  const x=i=>left+i*(right-left)/Math.max(1,points.length-1);
+  const y=v=>top+(high+pad-v)*(bottom-top)/(high-low+2*pad);
+  const axis=v=>metric==='rate'?amountText(v*100,2)+'%':Math.abs(v)>=1e8?amountText(v/1e8,2)+'억':Math.abs(v)>=1e4?amountText(v/1e4,1)+'만':amountText(v,0);
+  let selected=-1;
+  function paint(){
+    ctx.clearRect(0,0,w,h);ctx.font='11px system-ui';ctx.textAlign='center';
+    ctx.fillStyle=color('dim');
+    const n=Math.min(points.length,Math.max(2,Math.floor(w/(trend?61:46))));
+    for(let j=0;j<n;j++){
+      const i=Math.round(j*(points.length-1)/Math.max(n-1,1));
+      ctx.fillText(points[i].label,x(i),h-6);
+    }
+    if(!vals.length){ctx.fillText('기록 대기',w/2,h/2);return}
+    ctx.textAlign=trend?'right':'left';
+    for(const v of trend?[high+pad,low-pad]:[high,0,low]){
+      ctx.beginPath();ctx.setLineDash([3,4]);ctx.strokeStyle=color('edge');ctx.lineWidth=1;
+      ctx.moveTo(0,y(v));ctx.lineTo(w,y(v));ctx.stroke();ctx.setLineDash([]);
+      ctx.fillText(axis(v),trend?w-2:1,y(v)-4);
+    }
+    if(trend){
+      ctx.fillStyle=color('dim');ctx.globalAlpha=.24;
+      points.forEach((p,i)=>{
+        if(p.base==null)return;
+        const width=(right-left)/Math.max(1,points.length-1);
+        ctx.fillRect(x(i)-width/2,y(p.base),width+.3,bottom-y(p.base));
+      });
+      ctx.globalAlpha=1;
+    }
+    const stroke=color(vals.at(-1)<0?'minus':'plus');
+    const bars=(key,limit,primary)=>{
+      ctx.globalAlpha=primary ? .9 : .18;
+      points.forEach((p,i)=>{
+        if(p[key]==null)return;
+        ctx.fillStyle=primary?color(p[key]<0?'minus':'plus'):color('dim');
+        const width=Math.min(26,(right-left)/points.length*.68);
+        ctx.fillRect(x(i)-width/2,y(0),width,-p[key]/limit*(bottom-top)/2);
+      });
+      ctx.globalAlpha=1;
+    };
+    if(!trend)bars('change',metric==='rate'?otherMax:max,metric==='change');
+    ctx.strokeStyle=ctx.fillStyle=trend?color('blue'):stroke;
+    ctx.globalAlpha=metric==='change' ? .25 : 1;
+    ctx.lineWidth=2;ctx.lineJoin='round';
+    const field=trend?'value':'rate';
+    const lineY=p=>trend?y(p.value):y(0)-p.rate/(metric==='rate'?max:otherMax)*(bottom-top)/2;
     ctx.beginPath();
-    bars.forEach((p,i)=>{
-      if(p.value==null)return;
-      const prev=i?new Date(bars[i-1].stamp):null,now=new Date(p.stamp);
-      const index=d=>range==='year'?d.getUTCFullYear():range==='month'?12*d.getUTCFullYear()+d.getUTCMonth():range==='week'?Math.floor((d.getTime()/86400000+3)/7):d.getTime()/86400000;
-      if(!i||bars[i-1].value==null||index(now)-index(prev)!==1)ctx.moveTo((i+.5)*step,y(Number(p.value)));
-      else ctx.lineTo((i+.5)*step,y(Number(p.value)));
+    points.forEach((p,i)=>{
+      if(p[field]==null)return;
+      if(points[i-1]?.[field]==null)ctx.moveTo(x(i),lineY(p));else ctx.lineTo(x(i),lineY(p));
     });
     ctx.stroke();
+    points.forEach((p,i)=>{
+      if(p[field]!=null&&(i===selected||points[i+1]?.[field]==null||points[i-1]?.[field]==null)){
+        ctx.beginPath();ctx.arc(x(i),lineY(p),i===selected?5:3,0,2*Math.PI);ctx.fill();
+      }
+    });
+    ctx.globalAlpha=1;
+    if(selected>=0){ctx.fillStyle=color('dim');ctx.fillRect(x(selected),top,1,bottom-top)}
   }
-  ctx.textAlign='center';ctx.font='11px system-ui';
-  bars.forEach((p,i)=>{
-    const x=(i+.5)*step,v=Number(p.value);
-    ctx.fillStyle=style.getPropertyValue('--dim');ctx.fillText(p.label,x,h-8,step-4);
-    if(p.value==null)return;
-    if(assetMode){
-      ctx.fillStyle=style.getPropertyValue('--accent');ctx.beginPath();ctx.arc(x,y(v),4,0,Math.PI*2);ctx.fill();
-      ctx.fillText(Math.abs(v)>=10000?amountText(v/10000,1)+'만':amountText(v,0),x,y(v)-9,step-3);
-      return;
+  function pick(i){selected=Math.max(0,Math.min(points.length-1,i));paint();read(points[selected])}
+  canvas.onpointerdown=canvas.onpointermove=e=>{
+    if(e.type==='pointermove'&&e.pointerType==='touch'&&!e.buttons)return;
+    pick(Math.round((e.offsetX-left)/(right-left)*(points.length-1)));
+  };
+  canvas.onkeydown=e=>{
+    if(['ArrowRight','ArrowLeft'].includes(e.key)){
+      e.preventDefault();pick(selected<0?points.length-1:selected+(e.key==='ArrowRight'?1:-1));
     }
-    ctx.fillStyle=style.getPropertyValue(v>0?'--plus':v<0?'--minus':'--dim');
-    ctx.beginPath();ctx.roundRect(x-bw/2,Math.min(y(0),y(v)),bw,Math.max(1,Math.abs(y(v)-y(0))),3);ctx.fill();
-    const short=metric==='twr'?pct(v):Math.abs(v)>=10000?amountText(v/10000,1)+'만':amountText(v,0);
-    ctx.fillText(short,x,y(v)+(v<0?14:-6),step-3);
-  });
-  let selected=bars.length-1;
-  function pick(i){selected=Math.max(0,Math.min(i,bars.length-1));status('caption',read(selected))}
-  canvas.onpointermove=canvas.onclick=e=>pick(Math.floor(e.offsetX/step));
-  canvas.onpointerleave=()=>status('caption',hint);
-  canvas.onkeydown=e=>{if(['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();pick(selected+(e.key==='ArrowRight'?1:-1))}};
+  };
+  paint();
 }
-for(const button of document.querySelectorAll('#intervals button'))button.onclick=()=>{
-  range=button.dataset.span;offset=0;
-  for(const b of txEl('intervals').children)b.setAttribute('aria-pressed',String(b===button));
-  drawChart();
-};
-txEl('measure').onchange=()=>{offset=0;drawChart()};
-txEl('older').onclick=()=>{offset+=txEl('plot').clientWidth<440?6:10;drawChart()};
-txEl('newer').onclick=()=>{offset=Math.max(0,offset-(txEl('plot').clientWidth<440?6:10));drawChart()};
+function drawAllocation(){
+  const key=selections.mixBy,data=portfolioCache,parts=new Map();
+  const colors=['#1851ed','#067eff','#a8d5ff','#ff60aa','#fba5d7','#ffe1eb','#0e879f','#5bc7ad','#7c6acf','#ffc057'];
+  function add(pid,c,asset,name,value,cash=false){
+    if(scope()&&scope()!==pid)return;
+    const type=cash?'현금':c==='KRW'?'국내 주식':'해외 주식';
+    const code={symbol:asset,account:pid,currency:c,type}[key];
+    const title={symbol:name,account:profileNames[pid],currency:c,type}[key];
+    if(!parts.has(code))parts.set(code,{code,title,value:0});
+    parts.get(code).value+=Number(value);
+  }
+  const names=new Map(currentRows.map(r=>[r.key,r.name]));
+  for(const x of data.risk.slices)add(x.profile,x.currency,x.currency+':'+x.symbol,names.get(x.currency+'-'+x.symbol)||stockLabel(x.symbol,x.currency),x.value);
+  let partial=data.positions.some(p=>(!scope()||p.profile_id===scope())&&
+    (p.stale||p.balance_status==='needs_confirmation'||p.market_value==null||(p.currency==='USD'&&!Number(data.totals.fx_rate))));
+  for(const a of data.accounts){
+    if(scope()&&a.profile_id!==scope())continue;
+    for(const c of ['KRW','USD']){
+      const rate=c==='KRW'?1:Number(data.totals.fx_rate);
+      const amount=total(cashAmounts([a],c));
+      if(amount==null||!rate){partial=true;continue}
+      add(a.profile_id,c,'cash:'+c,c==='KRW'?'원화':'달러',amount*rate,true);
+    }
+  }
+  const list=txEl('allocation'),summary=txEl('mixSummary'),canvas=txEl('ring');
+  const ctx=canvas.getContext('2d');
+  const items=[...parts.values()].sort((a,b)=>b.value-a.value);
+  const sum=total(items.map(i=>i.value));
+  list.replaceChildren();summary.replaceChildren();canvas.hidden=true;
+  status('mixHint',partial?'확인된 평가액과 예수금 기준 · 미확인 항목 제외':'원화 환산 평가액과 예수금 기준');
+  if(!sum||items.some(i=>i.value<0)){
+    summary.textContent=!sum?'평가액 확인 대기':'음수 잔고가 있어 비중 계산을 보류합니다.';return;
+  }
+  canvas.hidden=false;
+  let angle=0;
+  for(const [i,item] of items.entries()){
+    item.start=angle;angle+=item.value/sum*Math.PI*2;item.end=angle;
+    item.color=colors[i]||('hsl('+i*137.5+' 65% 60%)');
+    const dot=node('canvas','');dot.width=dot.height=28;dot.setAttribute('aria-hidden','true');
+    const pen=dot.getContext('2d');pen.fillStyle=item.color;pen.beginPath();pen.arc(14,14,13,0,2*Math.PI);pen.fill();
+    const name=node('span',item.title);name.className='name';
+    const b=node('button','');b.className='line';b.append(dot,name,node('span',pct(item.value/sum)));
+    b.onclick=()=>select(item);list.append(b);
+  }
+  function select(active){
+    allocationKey=active.code;
+    summary.replaceChildren(node('span',active.title),node('strong',pct(active.value/sum)),node('p','평가액 '+won(active.value)));
+    summary.querySelector('strong').className='figure';
+    ctx.clearRect(0,0,540,540);
+    items.forEach((item,i)=>{
+      const chosen=item===active;
+      list.children[i].setAttribute('aria-pressed',String(chosen));
+      if(!item.value)return;
+      ctx.beginPath();ctx.strokeStyle=item.color;ctx.lineWidth=chosen?104:86;
+      ctx.arc(270,270,chosen?208:199,item.start-Math.PI/2,item.end-Math.PI/2-Math.min(.009,(item.end-item.start)*.1));ctx.stroke();
+    });
+  }
+  canvas.onclick=e=>{
+    const x=e.offsetX-canvas.clientWidth/2,y=e.offsetY-canvas.clientHeight/2;
+    const r=Math.hypot(x,y)/canvas.clientWidth;
+    if(r<.28||r>.49)return;
+    const a=(Math.atan2(y,x)+Math.PI*2.5)%(Math.PI*2);
+    select(items.find(i=>a>=i.start&&a<i.end)||items[0]);
+  };
+  select(items.find(i=>i.code===allocationKey)||items[0]);
+}
+let analysisWidth=0;
+new ResizeObserver(([entry])=>{
+  if(analysis.hidden||!portfolioCache||entry.contentRect.width===analysisWidth)return;
+  analysisWidth=entry.contentRect.width;
+  if(view==='gain')drawReturns();
+  if(view==='assets')drawTrend();
+}).observe(analysis);
+restorePage();
 txEl('sort').onchange=txEl('search').oninput=drawTable;
-txEl('split').onchange=drawMix;
+
 txEl('addFirst').onclick=()=>{route('portfolioPage');registration('auto')};
 txEl('detailsLink').onclick=()=>route('portfolio');
-new ResizeObserver(()=>{offset=0;drawChart()}).observe(txEl('plot'));
+
 function drawRisk(){
   if(!portfolioCache)return;
   const r=portfolioCache.risk;

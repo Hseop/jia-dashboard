@@ -11,7 +11,7 @@ body{padding:0 22px 48px;max-width:1120px}
 header{padding:14px 0;border-bottom:1px solid var(--edge);justify-content:flex-start;gap:36px}
 h1{display:flex;align-items:center;gap:9px;letter-spacing:-.04em;font-weight:800;font-size:22px}
 nav{overflow:visible;display:flex;gap:6px;margin:0;padding:0;border:0;align-items:center}
-nav button,nav summary,#theme,.bar button,.segments button,#paging button,.foot button{background:none;color:var(--dim);font-weight:600;padding:9px 13px;margin:0;font-size:14px;white-space:nowrap}
+nav button,nav summary,#theme,.bar button,.segments button,.foot button{background:none;color:var(--dim);font-weight:600;padding:9px 13px;margin:0;font-size:14px;white-space:nowrap}
 nav summary{list-style:none}summary::-webkit-details-marker{display:none}
 nav button[aria-current],nav button:hover,nav summary:hover,#extras[open] summary{background:var(--soft);color:var(--accent);border-radius:8px}
 #theme{margin-left:auto;font-size:21px;padding:5px}
@@ -19,38 +19,26 @@ nav button[aria-current],nav button:hover,nav summary:hover,#extras[open] summar
 #extras button{text-align:left}
 .bar{justify-content:flex-end;gap:8px;font-size:12px;color:var(--dim);margin:10px 0}
 .bar button,.foot button{color:var(--accent);font-size:13px;padding:6px}
-#scopes,.actions,.segments,.inline,.panels,.wheel,.key{display:flex;gap:8px;align-items:center}
+#scopes,.actions,.segments,.inline{display:flex;gap:8px;align-items:center}
 #scopes{overflow-x:auto;padding:0 0 6px;scrollbar-width:thin}
 #scopes button,#regTabs button{margin:0;background:var(--panel);border:1px solid var(--edge);border-radius:24px;color:var(--dim);font-size:14px;font-weight:600;padding:9px 16px;white-space:nowrap}
 #scopes button[aria-pressed=true],#regTabs button[aria-pressed=true]{color:var(--panel);background:var(--fg);border-color:var(--fg)}
 #overviewTotals{display:grid;grid-template-columns:1.3fr repeat(3,1fr);background:var(--panel);border:1px solid var(--edge);border-radius:16px;padding:20px 0;margin:8px 0 14px}
 #overviewTotals .metric,#overviewTotals .metric:first-child{border:none;border-radius:0;background:none;padding:0 21px}
 #overviewTotals .metric+.metric{border-left:1px solid var(--edge)}
-#overviewTotals small,#overviewTotals span,#caption,.foot,.heading,#assetCount,#caveats{color:var(--dim);font-size:12px}
+#overviewTotals small,#overviewTotals span,.foot,.heading,#assetCount,#caveats{color:var(--dim);font-size:12px}
 #overviewTotals small{font-size:13px;font-weight:600}
 #overviewTotals .metric strong{color:var(--fg);line-height:1.4;font-size:clamp(17px,1.95vw,24px);letter-spacing:-.05em}
 #overviewTotals .metric:first-child strong{color:var(--accent)}
 #overviewTotals span{margin-top:4px;opacity:1}
-.panels{display:grid;grid-template-columns:1.4fr 1fr;gap:14px;align-items:stretch}
 .card,#overview .card{min-width:0;border-color:var(--edge);background:var(--panel);padding:18px 20px;border-radius:16px;margin:0 0 14px}
 .inline{justify-content:space-between}
 .inline h2{margin:0;font-size:17px;white-space:nowrap}
 .inline select,.inline input,.light .inline select,.light .inline input{width:auto;padding:7px 10px;border:1px solid var(--edge);border-radius:8px;font-size:13px;background:var(--panel);color:var(--fg)}
-.inline #measure{padding:4px 0;border:0;font-size:16px;font-weight:700}
 #search{width:145px}
 .segments{background:var(--bg);padding:3px;border-radius:9px;gap:1px}
 .segments button{font-size:12px;padding:6px 11px;border-radius:7px}
 .segments button[aria-pressed=true]{background:var(--panel);color:var(--accent);box-shadow:0 1px 4px #121e3417}
-.wheel{height:205px;gap:20px;justify-content:center}
-#ring{width:42%;max-width:176px;aspect-ratio:1}
-#legend{flex:1;min-width:0}.key{margin:11px 0;font-size:13px}
-.key i{width:9px;height:9px;border-radius:50%;flex-shrink:0}
-.key span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.key b{margin-left:auto;font-weight:600}
-#plot{height:169px;margin:8px 0;display:flex;align-items:center;justify-content:center;position:relative}
-#plot canvas{height:100%;width:100%}
-#plot p{font-size:14px;text-align:center}
-#paging{display:flex}#paging button{padding:0 6px;font-size:19px}
 #overview #assets{padding-bottom:10px}
 .position{display:grid;grid-template-columns:1.45fr .65fr .9fr .9fr 1.1fr 1fr .65fr;align-items:center;gap:10px;text-align:right;padding:13px 4px;border-bottom:1px solid var(--edge)}
 .position>:first-child{text-align:left}
@@ -77,7 +65,6 @@ summary.position:hover,.position.child{background:var(--bg)}
 #caveats{font-size:13px}
 #caveats summary{font-weight:600}
 @media(max-width:900px){
-.panels{grid-template-columns:1fr 1fr}.wheel{gap:9px}
 #overviewTotals{grid-template-columns:1fr 1fr;gap:16px 0;padding:15px 0}
 #overviewTotals .metric:nth-child(3){border:0}
 #overviewTotals .metric{padding:0 14px}
@@ -88,13 +75,11 @@ body{padding:0 10px 36px}header{gap:8px;padding:9px 0}nav{gap:0}h1{font-size:18p
 nav button,nav summary{padding:8px 6px;font-size:12px}#theme{font-size:17px;padding:1px}
 .bar{font-size:11px;margin:5px 0}.bar button{padding:4px;font-size:12px}
 #scopes button,#regTabs button{padding:7px 11px;font-size:13px}
-.panels{grid-template-columns:1fr;gap:0}
 #overview .card,.card{padding:14px;margin-bottom:10px}
 #overviewTotals .metric,#overviewTotals .metric:first-child{padding:0 10px}
 #overviewTotals .metric strong{font-size:clamp(15px,4vw,20px)}
 #overviewTotals span{font-size:11px}
 .segments button{padding:6px 8px}
-#plot{height:144px}.wheel{height:auto;gap:16px}#ring{max-width:130px}
 .key{margin:7px 0;font-size:12px}
 #search{width:94px}.inline select,.inline input,.light .inline select,.light .inline input{font-size:12px;padding:6px}
 #assets .inline{flex-wrap:wrap}
@@ -107,7 +92,7 @@ nav button,nav summary{padding:8px 6px;font-size:12px}#theme{font-size:17px;padd
 .dot0{background:#108575}.dot1{background:#5286dc}.dot2{background:#f1af4b}.dot3{background:#9b80dc}.dot4{background:#eb8177}.dot5{background:#8193a6}
 @media(min-width:901px){.position>:nth-child(6) small{display:none}}
 @media(min-width:731px){.position>:nth-child(5) small{display:none}}
-#ring{color:var(--fg)}#overview .inline button{margin-top:0}
+#overview .inline button{margin-top:0}
 #overview .heading{margin-top:6px}
 #overview .metric small{color:var(--dim)}
 summary.position>:first-child::before{content:"› ";color:var(--accent)}details[open]>summary.position>:first-child::before{content:"⌄ "}
@@ -115,8 +100,7 @@ summary.position>:first-child::before{content:"› ";color:var(--accent)}details
 #addFirst{margin:8px 0;background:#087762}
 @media(max-width:730px){
 #overview{display:flex;flex-direction:column}
-#overview .panels{display:contents}
-#overview #assets{order:2}#overview #mix{order:3}
+#overview #assets{order:2}
 #overview #caveats{order:4}
 #overview>*{min-width:0}
 .position.child span:nth-child(3),.position.child span:nth-child(4){display:block;font-size:11px;grid-row:2}
@@ -135,12 +119,6 @@ summary.position>:first-child::before{content:"› ";color:var(--accent)}details
 #analysisTabs{display:flex;border:1px solid var(--edge);border-top:0;justify-content:space-evenly;gap:4px;padding:0 13px 10px;background:var(--panel);border-radius:0 0 18px 18px;margin-bottom:14px}
 #analysisTabs button{background:transparent;color:var(--dim);margin:0;padding:12px 2px;font-weight:600;flex:1;border-radius:10px}
 #analysisTabs button[aria-pressed=true]{color:var(--accent);background:var(--soft)}
-#overview .panels{display:block}
-#overview #plot{height:200px}
-#overview #mix .wheel{max-width:670px;height:auto;min-height:180px;margin:auto}
-#legend{max-height:235px;overflow:auto}
-#legend button{width:100%;margin:0;padding:7px;background:transparent;color:var(--fg);text-align:left}
-#legend button:hover{background:var(--soft)}
 #assets .segments{margin-right:auto}
 #assets .inline{flex-wrap:wrap}
 #assets .segments button{font-size:13px;padding:7px 12px}
@@ -178,10 +156,6 @@ summary.position>:first-child::before{content:"› ";color:var(--accent)}details
 @media(max-width:730px){
 #overview #overviewTotals{grid-template-columns:1fr 1fr;gap:14px 0;padding:15px 0}
 #overviewTotals .metric:first-child strong{font-size:clamp(18px,5.5vw,23px)}
-#overview .panels{order:1;display:block}
-#overview #plot{height:160px}
-#overview #mix .wheel{min-height:138px}
-#overview #legend{max-height:180px}
 #assets .position:not(.quoteRow){grid-template-columns:1.15fr 1fr 1fr}
 #assets .quoteRow{grid-template-columns:1.3fr .85fr 1fr .8fr}
 #assets .quoteRow>span:nth-child(2){display:block;font-size:11px}#assets .quoteRow>span:nth-child(4){display:none}#assets .quoteRow .emblem{display:none}#assets .quoteRow:not(.heading)>span:first-child{display:block}
@@ -197,15 +171,6 @@ summary.position>:first-child::before{content:"› ";color:var(--accent)}details
 #assets .position.child>span:first-child{display:block}
 #cashBreakdown{padding:0 12px 10px}
 #cashBreakdown .pair{flex-direction:column;align-items:flex-start}
-}
-#legend .key{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 7px}
-#legend .key small{grid-column:2/4;color:var(--dim);font-size:12px}
-#legend .key b{white-space:nowrap}
-@media(max-width:730px){
-#overview #mix .wheel{gap:8px}
-#overview #mix #ring{width:34%}
-#legend button.key{padding:5px 2px}
-#legend .key span{white-space:normal;overflow-wrap:anywhere}
 }
 /* Asset home */
 :root:not(.light){--bg:#121214;--fg:#f5f5f7;--panel:#1e2024;--soft:#292c31;--dim:#a7abb4;--edge:#33353a;--accent:#54e98e;--plus:#ff5372;--minus:#459fff}
@@ -281,6 +246,70 @@ header nav{width:auto;margin:0;display:block;order:0}
 #assets #holdings .position small{font-size:clamp(10px,3.35vw,13px)}
 #assets .inline button{padding:8px}
 }
+body:has(#analysis:not([hidden])){max-width:720px}
+body:has(#analysis:not([hidden]))>header{display:none}
+#analysis{--blue:#3999ff;line-height:1.45;font-size:14px}
+#analysis button{background:none;color:inherit;border:none;margin:0;padding:8px 4px;font-size:inherit;font-weight:500;line-height:1.4}
+#analysis button:disabled{opacity:.3}
+#analysis button:focus-visible,#analysis canvas:focus-visible{outline:2px solid var(--blue)}
+#analysis .analysisTop{position:sticky;top:0;background:var(--bg);z-index:3;margin:0 -16px}
+#analysis .titleLine{display:grid;align-items:center;grid-template-columns:1fr auto 1fr;padding:4px 14px 0}
+#analysis h1{font-size:17px;justify-content:center;margin:0;gap:0;outline:none}
+#analysis #explain{color:var(--dim);font-size:14px}
+#analysis #analysisScope{justify-self:end;max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:12px;color:var(--dim)}
+#analysis #analysisBack,#analysis #older,#analysis #newer{font-size:30px;line-height:1;width:38px;text-align:left}
+#analysis #newer{text-align:right}
+#analysis .rail,#analysis .line,#trendLegend{display:flex;align-items:center;justify-content:space-between;gap:6px}
+#analysis .rail button{flex:1;white-space:nowrap;color:var(--dim);padding:10px 0}
+#analysis .rail button[aria-pressed=true]{color:var(--fg);font-weight:650}
+#analysis #views{border-bottom:1px solid var(--edge);gap:0}
+#analysis #views button{border-radius:0;font-size:16px;border-bottom:2px solid transparent}
+#analysis #views button[aria-pressed=true]{border-color:currentColor}
+#analysis section{padding:16px 0}
+#analysis article{padding:19px;border-radius:18px;background:var(--panel);margin:0 0 16px}
+#analysis h2{font-size:18px;margin:0}
+#analysis p,#analysis .muted,#trendLegend{color:var(--dim);font-size:12px;line-height:1.65}
+#analysis .seg{border-radius:30px;background:var(--soft);gap:0;padding:2px;margin:14px 0}
+#analysis .seg button{border-radius:30px;font-size:12px;padding:7px 0}
+#analysis .seg button[aria-pressed=true]{background:var(--bg)}
+#analysis #gainDetails{font-size:12px}
+#gainDetails:before{content:'○ ';font-size:14px}
+#gainDetails[aria-expanded=true]:before{content:'◉ '}
+#analysis .divider{margin-top:12px;padding-top:18px;border-top:1px solid var(--edge)}
+#analysis .gainLine{padding:8px 0;font-size:13px;gap:9px}
+#analysis .emblem{width:23px;line-height:23px;font-size:9px;flex:none;background:#3b608a}
+#analysis .dot1{background:#ba474c}#analysis .dot2{background:#d67917}#analysis .dot3{background:#13847c}#analysis .dot4{background:#584db2}
+#analysis .name{min-width:0;margin-right:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#analysis .number{text-align:right;font-weight:600;flex:none}
+#analysis .number small{display:block;font-size:.91em}
+#analysis #gainTotal{font-size:16px;margin:18px 0 10px}
+#analysis #returnChart{scroll-margin-top:105px}
+#analysis #intervals{margin:0;width:54%}
+#analysis .modes,#trendLegend{justify-content:center;gap:18px;margin:8px 0}
+#analysis .modes button{flex:none;font-size:13px}
+#analysis canvas{display:block;width:100%;height:190px;touch-action:pan-y;cursor:crosshair}
+#analysis #returnPoint{min-height:21px}
+#analysis .historyRow{display:grid;grid-template-columns:1fr 1fr 1.5fr;text-align:right;padding:6px 0;font-size:13px}
+#analysis .historyRow span:first-child{text-align:left}
+#analysis summary{margin:15px 0}
+#analysis #verifyReturns{width:100%;color:var(--dim);background:var(--panel);padding:14px;border-radius:12px}
+#analysis #assetMode{width:auto;margin:0;padding:6px 8px;border-radius:20px;font-size:12px}
+#analysis .figure{display:block;font-size:27px;margin:8px 0;letter-spacing:-.04em}
+#analysis #trendLegend{margin:20px 0 8px}
+#trendLegend span:first-child{color:var(--blue)}
+#analysis #windows button{flex:none;width:45px;border-radius:30px;font-size:13px}
+#analysis #windows button[aria-pressed=true]{background:var(--blue);color:#101214}
+#analysis #trendPoint{margin-top:18px;font-size:13px}
+#analysis #mixBy{margin:0 0 16px}
+#analysis #ring{max-width:none;width:min(70%,265px);height:auto;margin:6px auto 18px;cursor:pointer}
+#analysis #allocation{margin:0 -16px}
+#analysis #allocation button{width:100%;border-radius:0;padding:9px 16px;gap:9px}
+#analysis #allocation button[aria-pressed=true],#analysis #allocation button:hover{background:var(--soft)}
+#analysis #allocation .name{text-align:left}
+#analysis #allocation canvas{width:14px;height:14px;flex:none;cursor:pointer}
+#analysis #mixSummary p{margin:0}
+#analysis #mixSummary strong{margin:0;font-size:25px}
+@media(max-width:370px){#analysis article{padding:12px}#analysis .seg button{font-size:11px}#analysis .historyRow{font-size:11px}#analysis #gainTotal{font-size:14px}}
 </style></head><body>
 <header>
 <button id="choose" aria-haspopup="dialog"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 16L9 9L13 13L21 5"/></svg><span id="scopeName">총 자산</span>⌄</button>
@@ -306,16 +335,6 @@ header nav{width:auto;margin:0;display:block;order:0}
 <button id="daySummary" aria-expanded="false"></button><p id="method" hidden></p>
 <div id="cashBreakdown" hidden></div>
 <div id="analysisTabs" aria-label="포트폴리오 보기"><button data-view="gain"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19L19 5 M8 7a2.5 2.5 0 1 1 -5 0a2.5 2.5 0 1 1 5 0 M21 17a2.5 2.5 0 1 1 -5 0a2.5 2.5 0 1 1 5 0"/></svg>수익</button><button data-view="assets"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 19V5 M3 19H21 M6 14L11 9L15 12L21 5"/></svg>추이</button><button data-view="mix"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3A9 9 0 1 0 21 14H10Z M14 2V10H22A9 9 0 0 0 14 2Z"/></svg>비중</button></div>
-<div class="panels">
-<section class="card" id="chartPanel" hidden>
-<div class="inline"><select aria-label="그래프 항목" id="measure"><option value="stocks" hidden>주식 평가액</option><option value="nav" hidden>전체 순자산</option><option value="marks" selected>평가손익</option><option value="profit">투자손익</option><option value="twr">수익률</option></select>
-<div class="segments" id="intervals"><button data-span="day" aria-pressed="true">일간</button><button data-span="week">주간</button><button data-span="month">월간</button><button data-span="year">연간</button></div></div>
-<div id="plot" role="group" aria-label="기간별 수익 그래프"></div>
-<div class="inline"><span id="caption" role="status"></span><div id="paging"><button aria-label="이전 기록" id="older">‹</button><button aria-label="다음 기록" id="newer">›</button></div></div>
-</section>
-<section class="card" id="mix" hidden><div class="inline"><h2>주식 비중</h2><select id="split" aria-label="주식 비중 기준"><option value="symbol">종목별</option><option value="account">계좌별</option><option value="currency">통화별</option></select></div>
-<div class="wheel"><canvas id="ring" width="360" height="360" aria-label="주식 평가액 구성"></canvas><div id="legend"></div></div></section>
-</div>
 <section class="card" id="divPanel" hidden>
 <div class="inline"><h2>확정 배당금</h2><div class="actions"><select id="divYear" aria-label="배당 연도"></select><select id="divCurrency" aria-label="배당 통화"><option>KRW</option><option>USD</option></select></div></div>
 <strong id="divSum"></strong><div id="divChart"></div><div id="divRows"></div><p id="divHint"></p>
@@ -333,6 +352,45 @@ header nav{width:auto;margin:0;display:block;order:0}
 <div id="fresh" role="status">잔고 조회 중…</div><div class="inline foot"><span id="overviewFx"></span><button id="detailsLink">잔고 상세 ›</button></div>
 </section>
 <details id="caveats"><summary id="reviewLabel">확인할 항목</summary><div id="alerts"></div></details>
+</main>
+<main id="analysis" hidden>
+<div class="analysisTop">
+<div class="titleLine"><button id="analysisBack" aria-label="자산으로 돌아가기">‹</button><h1 tabindex="-1">분석 <button id="explain" aria-label="계산 기준" aria-expanded="false">ⓘ</button></h1><button id="analysisScope" aria-label="계좌 선택">전체</button></div>
+<div id="views" class="rail"><button data-key="gain">수익</button><button data-key="assets">추이</button><button data-key="mix">비중</button></div>
+</div>
+<p id="analysisInfo" hidden>한국 시간 기준입니다. 평가는 확인된 보유분만 포함합니다. 기간 수익은 양 끝의 수량이 같은 종목의 가격과 환율 변동으로 계산하며 매매·분할·입출금을 보정하지 않습니다. 총 수익은 현재 보유분 평가손익입니다. 검산이 끝난 전체 계좌의 입출금 조정 성과는 성과 검산에서 확인할 수 있습니다.</p>
+<p id="analysisStatus" role="status">조회 중…</p>
+<section id="gainPage" hidden>
+<article>
+<div class="line"><h2>수익 현황</h2><button id="gainDetails" aria-controls="gainRows" aria-expanded="true">자세히</button></div>
+<div class="rail seg" id="gainPeriods"><button data-key="day">오늘</button><button data-key="total">총</button><button data-key="week">이번주</button><button data-key="month">이번달</button><button data-key="quarter">이번분기</button><button data-key="year">올해</button></div>
+<div id="gainTotal" class="line"></div><div id="gainRows"></div>
+<div class="line divider"><span>실현수익</span><span class="muted">원장 검산 대기</span></div>
+<p id="gainHint"></p>
+</article>
+<article id="returnChart">
+<div class="line"><h2>수익 차트</h2><div id="intervals" class="rail seg"><button data-key="month">월별</button><button data-key="day">일별</button><button data-key="week">주별</button><button data-key="year">연별</button></div></div>
+<div class="line"><button id="older" aria-label="이전 기간">‹</button><strong id="calendarLabel"></strong><button id="newer" aria-label="다음 기간">›</button></div>
+<div class="rail modes" id="chartMode"><button data-key="rate">⌁ 수익률</button><button data-key="change">▥ 수익</button></div>
+<canvas id="returnPlot" tabindex="0" aria-label="기간별 평가 변동"></canvas><p id="returnPoint" aria-live="polite"></p>
+<details open><summary id="tableTitle"></summary><div id="returnList"></div></details>
+</article>
+<button id="verifyReturns">입출금 반영 성과 검산 ›</button>
+</section>
+<section id="trendPage" hidden>
+<div class="line"><h2>투자 자산</h2><select id="assetMode" aria-label="자산 기준"><option value="assets">확인 자산</option><option value="stocks">주식만</option><option value="nav">전체 순자산</option></select></div>
+<strong class="figure" id="trendValue"></strong><div id="trendDelta"></div><p id="trendCost"></p>
+<div id="trendLegend"><span>━ 자산</span><span id="costKey">━ 취득원가</span></div>
+<canvas id="trendPlot" tabindex="0" aria-label="투자 자산 추이"></canvas>
+<div class="rail" id="windows"><button data-key="ytd">올해</button><button data-key="mtd">이달</button><button data-key="30">1달</button><button data-key="180">6달</button><button data-key="365">1년</button></div>
+<article id="trendPoint" aria-live="polite"></article><p id="trendHint"></p>
+</section>
+<section id="mixPage" hidden>
+<div class="rail seg" id="mixBy"><button data-key="symbol">종목별</button><button data-key="type">유형별</button><button data-key="account">계좌별</button><button data-key="currency">통화별</button></div>
+<div id="mixSummary" aria-live="polite"></div>
+<canvas id="ring" width="540" height="540" aria-label="자산별 구성 비중"></canvas>
+<div id="allocation"></div><p id="mixHint"></p>
+</section>
 </main>
 <div hidden id="performance">
 <section class="card"><h2>기간별 성과 · 원화</h2><p>연속 확인된 최근 구간만 계산합니다. 입출금 시점이 불명확하거나 순자산이 누락된 기간은 보류합니다.</p>

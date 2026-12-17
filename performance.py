@@ -111,11 +111,23 @@ def chart_series(home):
     from collections import defaultdict
     periods = {k:{} for k in ("day","week","month","year")}
     prev = None
+    previous_snapshot = None
+    pending = {}
+    def finish(key):
+        if key in pending:
+            point, snapshot, anchor = pending[key]
+            point["comparison"] = _comparison_totals(snapshot, anchor)
+
     with daily.storage(home) as db:
         for stamp,nav,flow,fx,detail in db.execute("""SELECT day,nav,flow,fx,detail FROM valuation
                 LEFT JOIN flows USING(day) ORDER BY day"""):
             day = date.fromisoformat(stamp)
             accounts = json.loads(detail)
+            assets, costs = _asset_totals(accounts, fx)
+            snapshot = dict(positions=[dict(p, profile_id=pid) for pid,a in accounts.items()
+                                       for p in a.get("positions") or [] if p.get("symbol")],
+                            accounts=[dict(a, profile_id=pid) for pid,a in accounts.items()],
+                            totals=dict(fx_rate=fx))
             marks = {}
             stocks = defaultdict(list)
             amounts = defaultdict(list)
@@ -140,8 +152,14 @@ def chart_series(home):
                         and (day-date.fromisoformat(prev["day"])).days == 1)
             for key,start in (("day",day),("week",day-timedelta(days=day.weekday())),
                               ("month",day.replace(day=1)),("year",day.replace(day=1,month=1))):
-                point=periods[key].setdefault(str(start),dict(start=stamp,profit="0",factor=D(1)))
-                point.update(end=stamp,marks=marks,nav=nav,
+                if str(start) not in periods[key]:
+                    finish(key)
+                    anchor = previous_snapshot if prev and prev["day"] == str(start-timedelta(days=1)) else None
+                    point = periods[key][str(start)] = dict(start=stamp, profit="0", factor=D(1))
+                else:
+                    point, _, anchor = pending[key]
+                pending[key] = (point, snapshot, anchor)
+                point.update(end=stamp,marks=marks,nav=nav,assets=assets,costs=costs,
                              stocks={pid:str(sum(items)) for pid,items in stocks.items()})
                 if prev is None:
                     continue
@@ -152,7 +170,9 @@ def chart_series(home):
                     point["has_interval"]=True
                     point["factor"]*= (D(nav)-D(flow))/D(prev["nav"])
             prev=current
+            previous_snapshot=(stamp,fx,accounts)
     for key,buckets in periods.items():
+        finish(key)
         periods[key]=list(buckets.values())
         for p in periods[key]:
             factor=p.pop("factor")
@@ -185,20 +205,33 @@ def dividends(db, profiles, today):
                 pending=dict(pending))
 
 
-def daily_marks(home, data):
-    """Compare held lots to the last saved KST valuation yesterday, including FX."""
+def period_marks(home, data):
+    """Only use the exact calendar boundary. Do not backfill missing prices."""
     import daily
     import json
     from datetime import datetime, timedelta
-    from collections import Counter
     today = datetime.fromisoformat(data["as_of"].replace("Z", "+00:00")).astimezone(daily.KST).date()
+    starts = dict(day=today, week=today-timedelta(days=today.weekday()), month=today.replace(day=1),
+                  quarter=today.replace(day=1, month=1+3*((today.month-1)//3)), year=today.replace(month=1, day=1))
+    days = {key:str(start-timedelta(days=1)) for key,start in starts.items()}
     with daily.storage(home) as db:
-        row = db.execute("SELECT at,fx,detail FROM valuation WHERE day=?",
-                         ((today - timedelta(days=1)).isoformat(),)).fetchone()
-    if not row:
-        return None
-    at, fx, detail = row
-    previous = json.loads(detail)
+        records = db.execute("SELECT day,at,fx,detail FROM valuation WHERE day IN (?,?,?,?,?)",
+                             tuple(days.values())).fetchall()
+    result = {stamp:_compare(data, at, fx, json.loads(detail)) for stamp,at,fx,detail in records}
+    return {key:result.get(day) for key,day in days.items()}
+
+
+def daily_marks(home, data):
+    return period_marks(home, data)["day"]
+
+
+def _compare(data, at, fx, previous):
+    from collections import Counter, defaultdict
+    prices = defaultdict(list)
+    for pid, account in previous.items():
+        if not account.get("stale"):
+            for x in account.get("positions") or []:
+                prices[pid,x.get("currency"),x.get("symbol")].append(x)
     def key(p):
         return p["profile_id"], p["currency"], p["symbol"]
     counts = Counter(map(key, data["positions"]))
@@ -208,8 +241,7 @@ def daily_marks(home, data):
         pid, c, symbol = key(p)
         if pid in stale or counts[key(p)] != 1 or c not in ("USD", "KRW"):
             continue
-        matches = [x for x in previous.get(pid, {}).get("positions") or []
-                   if x["currency"] == c and x["symbol"] == symbol]
+        matches = prices[pid,c,symbol]
         if len(matches) != 1:
             continue
         old = matches[0]
@@ -224,3 +256,48 @@ def daily_marks(home, data):
         out.append(dict(profile=pid, currency=c, symbol=symbol, basis=str(q*base*prior),
                         change=str(q*(price*rate-base*prior)), local=float(price/base-1)))
     return dict(at=at, rows=out)
+
+def _asset_totals(accounts, fx):
+    """Observed market value and corresponding acquisition cost, both including known cash."""
+    from collections import defaultdict
+    assets, costs, missing = defaultdict(D), defaultdict(D), set()
+    rates = {"KRW": D(1), "USD": D(fx) if fx else None}
+    for pid,a in accounts.items():
+        if a.get("stale"):
+            continue
+        for p in a.get("positions") or []:
+            rate = rates.get(p.get("currency"))
+            if not rate or p.get("market_value") is None or p.get("stale") or p.get("balance_status")=="needs_confirmation":
+                continue
+            assets[pid] += D(p["market_value"])*rate
+            if p.get("cost") is not None:
+                costs[pid] += D(p["cost"])*rate
+            elif p.get("average_price") is not None and p.get("quantity") is not None:
+                costs[pid] += D(p["average_price"])*D(p["quantity"])*rate
+            else:
+                missing.add(pid)
+        for c,item in (a.get("cash") or {}).items():
+            if rates.get(c) and item.get("amount") is not None and item.get("status") in ("entered","reported"):
+                cash = D(item["amount"])*rates[c]
+                assets[pid] += cash
+                costs[pid] += cash
+    if assets:
+        assets["all"] = sum(assets.values())
+        if not missing:
+            costs["all"] = sum(costs.values())
+    return ({k:str(v) for k,v in assets.items()}, {k:str(v) for k,v in costs.items() if k not in missing})
+
+
+def _comparison_totals(snapshot, anchor):
+    from collections import Counter, defaultdict
+    if not anchor:
+        return {}
+    grouped = defaultdict(list)
+    counts = Counter(p["profile_id"] for p in snapshot["positions"])
+    counts["all"] = len(snapshot["positions"])
+    for row in _compare(snapshot, *anchor)["rows"]:
+        grouped[row["profile"]].append(row)
+        grouped["all"].append(row)
+    return {pid:dict(change=str(sum(D(x["change"]) for x in rows)),
+                     basis=str(sum(D(x["basis"]) for x in rows)), partial=len(rows)!=counts[pid])
+            for pid,rows in grouped.items()}

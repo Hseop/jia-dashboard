@@ -87,7 +87,8 @@ def dashboard(app, path, data):
         if path == "/api/portfolio":
             result = collect(app)
             try:
-                result["marks"] = performance.daily_marks(app.HOME, result)
+                result["comparisons"] = performance.period_marks(app.HOME, result)
+                result["marks"] = result["comparisons"].pop("day")
             except (ValueError, KeyError, TypeError, ArithmeticError, OSError, sqlite3.Error):
                 result["marks"] = None
             result["risk"] = monitor.exposure(result)
