@@ -176,3 +176,26 @@ class DashboardTests(unittest.TestCase):
         with zipfile.ZipFile(buf,"w") as z:
             z.writestr("kospi_code.mst",b"000001   KR0000000000"+"테스트".encode("cp949").ljust(40)+b"other fields")
         self.assertEqual(domestic.parse_master(buf.getvalue(),"kospi"),{"000001":"테스트"})
+
+    def test_calendar_chart_separates_flows_and_partial_periods(self):
+        for day,nav in [("2024-12-29","100"),("2024-12-30","160"),("2024-12-31","176"),("2025-01-01","200")]:
+            self.record(day+"T01:00:00Z",nav)
+        with daily.storage(self.home) as db:
+            db.executemany("INSERT INTO flows VALUES(?,?,?)",[
+                ("2024-12-30","2024-12-29","50"),("2024-12-31","2024-12-30","0")])
+        charts=performance.chart_series(self.home)
+        self.assertIsNone(charts["day"][0]["profit"])
+        self.assertEqual(charts["day"][1]["profit"],"10")
+        self.assertEqual(charts["year"][0]["profit"],"26")
+        self.assertAlmostEqual(charts["month"][0]["twr"],.21)
+        self.assertIsNone(charts["week"][-1]["profit"])
+        self.assertIsNone(charts["year"][-1]["twr"])
+
+    def test_calendar_account_marks_exclude_unpriced_and_keep_zero(self):
+        accounts=[dict(profile_id=pid,positions=[dict(currency="USD",market_value=value,unrealized_pl=pl)])
+                  for pid,value,pl in [("a","3","0"),("b","5","-2"),("c",None,"99")]]
+        daily.record(self.home,dict(as_of="2025-01-01T01:00:00Z",accounts=accounts,errors=[],
+                     totals=dict(status="partial",observed_securities_krw=None,fx_rate="1250")))
+        for bars in performance.chart_series(self.home).values():
+            self.assertEqual(bars[0]["marks"],dict(a="0",b="-2500",all="-2500"))
+            self.assertIsNone(bars[0]["profit"])

@@ -80,5 +80,5 @@ def dashboard(app, path, data):
             result["risk"]["basket"] = monitor.look_through(result["risk"],monitor.preferences(app.HOME)["notes"])
             return result
         rows = daily.history(app.HOME)
-        return dict(history=rows, attribution=performance.attribution(app.HOME), periods=performance.periods(rows),
+        return dict(history=rows, charts=performance.chart_series(app.HOME), attribution=performance.attribution(app.HOME), periods=performance.periods(rows),
                     settings=monitor.preferences(app.HOME), state=state.copy())

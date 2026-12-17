@@ -101,3 +101,56 @@ def attribution(home):
             result.append(dict(profile=pid,symbol=s,currency=c,local=float(p1/p0-1),krw=float(p1*r1/(p0*r0)-1),
                                price=str((p1-p0)*q*r0),fx=str(p1*q*(r1-r0))))
     return dict(start=start,end=end,rows=result)
+
+
+def chart_series(home):
+    """Calendar buckets in KST. Keep point-in-time marks apart from flow-adjusted gains."""
+    import daily
+    import json
+    from datetime import timedelta
+    from collections import defaultdict
+    periods = {k:{} for k in ("day","week","month","year")}
+    prev = None
+    with daily.storage(home) as db:
+        for stamp,nav,flow,fx,detail in db.execute("""SELECT day,nav,flow,fx,detail FROM valuation
+                LEFT JOIN flows USING(day) ORDER BY day"""):
+            day = date.fromisoformat(stamp)
+            accounts = json.loads(detail)
+            marks = {}
+            amounts = defaultdict(list)
+            for pid,account in accounts.items():
+                for row in account.get("positions") or []:
+                    rate = D(1) if row["currency"]=="KRW" else D(fx) if fx and row["currency"]=="USD" else None
+                    pl = row.get("unrealized_pl")
+                    if rate and row.get("market_value") is not None and pl is not None:
+                        amounts[pid].append(D(pl)*rate)
+                        amounts["all"].append(D(pl)*rate)
+            for key,values in amounts.items():
+                marks[key]=str(sum(values))
+            current=dict(day=stamp,nav=nav,flow=flow)
+            verified = (prev is not None and nav is not None and flow is not None
+                        and prev["nav"] is not None and D(prev["nav"]) > 0
+                        and D(nav) >= 0 and D(nav)-D(flow) >= 0
+                        and (day-date.fromisoformat(prev["day"])).days == 1)
+            for key,start in (("day",day),("week",day-timedelta(days=day.weekday())),
+                              ("month",day.replace(day=1)),("year",day.replace(day=1,month=1))):
+                point=periods[key].setdefault(str(start),dict(start=stamp,profit="0",factor=D(1)))
+                point.update(end=stamp,marks=marks)
+                if prev is None:
+                    continue
+                if not verified or point["profit"] is None:
+                    point.update(profit=None,factor=None)
+                else:
+                    point["profit"]=str(D(point["profit"])+D(nav)-D(prev["nav"])-D(flow))
+                    point["has_interval"]=True
+                    point["factor"]*= (D(nav)-D(flow))/D(prev["nav"])
+            prev=current
+    for key,buckets in periods.items():
+        periods[key]=list(buckets.values())
+        for p in periods[key]:
+            factor=p.pop("factor")
+            if not p.pop("has_interval",False):
+                p["profit"]=None
+                factor=None
+            p["twr"]=float(factor-1) if factor is not None else None
+    return periods
