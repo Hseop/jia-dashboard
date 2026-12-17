@@ -24,6 +24,9 @@ def storage(home):
         db.execute("CREATE TABLE IF NOT EXISTS observed_stock(day TEXT PRIMARY KEY, value TEXT NOT NULL)")
         db.execute("""CREATE TRIGGER IF NOT EXISTS remove_observed AFTER DELETE ON valuation
             BEGIN DELETE FROM observed_stock WHERE day=OLD.day; END""")
+        db.execute("""CREATE TABLE IF NOT EXISTS prices (
+            slot INTEGER, profile TEXT, currency TEXT, symbol TEXT, at TEXT, price TEXT,
+            PRIMARY KEY(slot,profile,currency,symbol))""")
         yield db
 
 
@@ -31,6 +34,7 @@ def purge(home, pid):
     if not (home / "history.sqlite3").exists():
         return
     with storage(home) as db:
+        db.execute("DELETE FROM prices WHERE profile=?", (pid,))
         db.execute("DELETE FROM valuation WHERE day IN (SELECT day FROM member WHERE profile=?)", (pid,))
         db.execute("DELETE FROM member WHERE day NOT IN (SELECT day FROM valuation)")
 
@@ -92,3 +96,25 @@ def attest(home, data):
                 or json.loads(current[3]).keys() != json.loads(prior[3]).keys()):
             raise ValueError
         db.execute("INSERT OR REPLACE INTO flows VALUES(?,?,?)",(day,prior[0],flow))
+
+def save_prices(home, data):
+    """One latest quote per ten-minute slot. Never persist stale reference prices."""
+    from decimal import Decimal
+    at = data["as_of"]
+    slot = int(datetime.fromisoformat(at.replace("Z","+00:00")).timestamp())//600
+    rows = []
+    for p in data["positions"]:
+        if (p.get("stale") or p.get("balance_status")=="needs_confirmation"
+                or p.get("market_value") is None or not p.get("last_price") or Decimal(p["last_price"])<=0):
+            continue
+        rows.append((slot,p["profile_id"],p["currency"],p["symbol"],at,p["last_price"]))
+    with storage(home) as db:
+        db.execute("DELETE FROM prices WHERE slot<=?",(slot-144,))
+        db.executemany("INSERT OR REPLACE INTO prices VALUES(?,?,?,?,?,?)",rows)
+
+
+def prices(home):
+    slot = int(datetime.now(timezone.utc).timestamp())//600
+    with storage(home) as db:
+        return list(db.execute("""SELECT profile,currency,symbol,at,price FROM prices
+            WHERE slot>? AND slot<=? ORDER BY slot,at""",(slot-144,slot)))

@@ -199,3 +199,36 @@ class DashboardTests(unittest.TestCase):
         for bars in performance.chart_series(self.home).values():
             self.assertEqual(bars[0]["marks"],dict(a="0",b="-2500",all="-2500"))
             self.assertIsNone(bars[0]["profit"])
+
+    def test_price_slots_and_profile_purge(self):
+        from datetime import datetime,timezone
+        now=datetime.now(timezone.utc).replace(second=0,microsecond=0)
+        def save(minutes,price):
+            rows=[dict(profile_id=pid,currency="USD",symbol="EX",market_value="50",
+                       last_price=price,stale=pid=="old") for pid in ("a","b","old")]
+            daily.save_prices(self.home,dict(as_of=(now-timedelta(minutes=minutes)).isoformat(),positions=rows))
+        save(1450,"10")
+        save(10,"11")
+        save(0,"12")
+        save(0,"13")
+        daily.purge(self.home,"b")
+        self.assertEqual([(r[0],r[-1]) for r in daily.prices(self.home)],[("a","11"),("a","13")])
+
+    def test_dividend_scope_and_evidence(self):
+        db=ledger.connect()
+        self.addCleanup(db.close)
+        header=b"day,kind,currency,symbol,quantity,amount\n"
+        ledger.import_data(db,"p",header+b"2021-01-01,DIVIDEND,USD,TEST,,3.50\n2021-01-02,DIVIDEND,KRW,EX,,40")
+        self.assertEqual(performance.dividends(db,{"p"},"2021-01-03"),dict(months=[],pending={"p":2}))
+        db.execute("INSERT INTO confirmed SELECT id,'2021-01-03','synthetic' FROM normalized")
+        self.assertEqual(performance.dividends(db,set(),"2021-01-03")["months"],[])
+        self.assertEqual(performance.dividends(db,{"p"},"2021-01-01")["months"],[["p","2021-01","USD","3.50"]])
+        self.assertEqual(len(performance.dividends(db,{"p"},"2021-01-03")["months"]),2)
+
+    def test_stock_history_does_not_substitute_net_assets(self):
+        accounts=[dict(profile_id="p",positions=[dict(currency="USD",market_value="15",unrealized_pl="3")])]
+        daily.record(self.home,dict(as_of="2025-01-01T01:00:00Z",accounts=accounts,errors=[],
+                     totals=dict(status="partial",observed_securities_krw=None,fx_rate="1200")))
+        for bars in performance.chart_series(self.home).values():
+            self.assertEqual(bars[0]["stocks"],{"p":"18000","all":"18000"})
+            self.assertIsNone(bars[0]["nav"])

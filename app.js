@@ -190,6 +190,7 @@ async function loadPortfolio(){
     const all=document.createElement('option');all.value='';all.textContent='전체 계좌';filter.append(all);
     for(const p of Object.values(profileRows))filter.add(new Option(p.label,p.id));
     filter.value=profileRows[previous]?previous:'';drawOverview();renderPortfolio(data);drawRisk();
+    if(view==='dividend')loadDividends();
     try{await updateHistory()}catch{status('caption','일별 기록을 불러오지 못했습니다.',true)}
   }catch(error){status('portfolioStatus',error.message,true);status('fresh','갱신 실패 · 기존 표시값은 참고용',true)}
   finally{txEl('reload').disabled=false;portfolioBusy=false;if(portfolioQueued){portfolioQueued=false;loadPortfolio()}}
@@ -358,6 +359,134 @@ const tone=n=>n>0?'up':n<0?'down':'';
 function total(values){
   return values.length&&values.every(v=>v!=null&&Number.isFinite(Number(v)))?values.reduce((a,v)=>a+Number(v),0):null;
 }
+const priceSeries=new Map();
+let view='home',showPrices=false,divData=null,divRequest=0;
+function configureMeasure(){
+  const assets=view==='assets',id=scope(),select=txEl('measure');
+  for(const opt of select.options){
+    opt.hidden=['stocks','nav'].includes(opt.value)!==assets;
+    opt.disabled=!!id&&!['marks','stocks'].includes(opt.value);
+  }
+  if(!select.selectedOptions.length||select.selectedOptions[0].hidden||select.selectedOptions[0].disabled)
+    select.value=assets?'stocks':'marks';
+}
+function switchView(v){
+  view=v;offset=0;
+  for(const btn of txEl('analysisTabs').children)btn.setAttribute('aria-pressed',String(btn.dataset.view===v));
+  txEl('mix').hidden=v!=='mix';
+  txEl('chartPanel').hidden=!['gain','assets'].includes(v);
+  txEl('divPanel').hidden=v!=='dividend';
+  if(v==='dividend')loadDividends();
+  if(portfolioCache){configureMeasure();drawChart();drawMix()}
+}
+for(const b of txEl('analysisTabs').children)b.onclick=()=>switchView(b.dataset.view);
+function priceMode(yes){
+  showPrices=yes;
+  txEl('values').setAttribute('aria-pressed',String(!yes));txEl('quotesView').setAttribute('aria-pressed',String(yes));
+  txEl('priceNote').hidden=!yes;
+  status('priceNote','최근 24시간 · 동일 계좌의 첫 조회가 대비 변동률 · 10분 간격 기록');
+  const columns=txEl('columns');columns.classList.toggle('quoteRow',yes);
+  const labels=yes?['종목','조회 추이','현재가','첫 조회가','변동률']:['종목','수량','평균단가','현재가','평가액','평가손익','비중'];
+  columns.replaceChildren(...labels.map(v=>node('span',v)));
+  drawTable();
+}
+txEl('values').onclick=()=>priceMode(false);
+txEl('quotesView').onclick=()=>priceMode(true);
+txEl('quickAdd').onclick=()=>{
+  const id=scope(),manual=profileRows[id]?.mode==='manual';
+  route('portfolioPage');
+  registration(manual?'stocks':'auto');
+  if(manual&&txEl('holdingProfiles').value!==id){
+    txEl('holdingForm').reset();txEl('holdingProfiles').value=id;lotFields([]);
+    txEl('holdingForm').elements.as_of.value=localNow();
+  }
+};
+function cashPanel(selected){
+  const panel=txEl('cashBreakdown');panel.replaceChildren();
+  for(const a of selected){
+    const line=node('div','');line.className='pair';
+    line.append(node('strong',profileNames[a.profile_id]));
+    for(const c of ['KRW','USD']){
+      const item=a.cash[c],ok=!a.stale&&['entered','reported'].includes(item?.status)&&item.amount!=null;
+      line.append(node('span',c+' '+(ok?amountText(item.amount)+(item.status==='entered'?' · 수동':' · API'):'미확인')));
+    }
+    panel.append(line);
+  }
+  panel.append(node('small','예수금 기준 · 매수가능액과 미결제금은 별도입니다.'));
+}
+function quoteLine(el,first,r,money){
+  el.classList.add('quoteRow');
+  const points=priceSeries.get([r.quoteProfile,r.currency,r.symbol].join(':'))||[];
+  const base=points.length>=2&&Number(points.at(-1)[4])===Number(r.price)?Number(points[0][4]):null;
+  const diff=base&&r.price!=null?Number(r.price)/base-1:null;
+  const graph=node('span',''),price=node('span',money(r.price)),delta=node('span',pct(diff));
+  delta.className=tone(diff);
+  if(diff!=null){
+    const canvas=node('canvas','');canvas.width=300;canvas.height=64;
+    const ctx=canvas.getContext('2d'),series=points.map(p=>Number(p[4]));
+    const hi=Math.max(...series),lo=Math.min(...series);
+    ctx.strokeStyle=getComputedStyle(document.documentElement).getPropertyValue(diff>0?'--plus':diff<0?'--minus':'--dim');
+    ctx.lineWidth=3;ctx.beginPath();
+    const start=Date.parse(points[0][3]),end=Date.parse(points.at(-1)[3]);
+    series.forEach((v,i)=>{
+      const x=3+294*(Date.parse(points[i][3])-start)/(end-start||1);
+      const y=hi===lo?32:5+54*(hi-v)/(hi-lo);
+      if(i===0||Date.parse(points[i][3])-Date.parse(points[i-1][3])>1800000)ctx.moveTo(x,y);
+      else ctx.lineTo(x,y);
+      ctx.fillRect(x-2,y-2,4,4);
+    });
+    ctx.stroke();graph.append(canvas);
+    graph.title=kst(points[0][3])+' ~ '+kst(points.at(-1)[3]);
+    canvas.setAttribute('aria-label',graph.title);
+  }else graph.textContent='기록 대기';
+  el.append(first,graph,price,node('span',money(base)),delta);
+}
+async function loadDividends(){
+  const request=++divRequest;
+  divData=null;txEl('divRows').replaceChildren();txEl('divChart').replaceChildren();
+  status('divSum','조회 중…');status('divHint','');
+  try{
+    const data=await api('/api/dividends',{});
+    if(request!==divRequest)return;
+    divData=data;
+    const year=txEl('divYear'),previous=year.value;
+    const years=new Set([new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Seoul'}).slice(0,4),...data.months.map(x=>x[1].slice(0,4))]);
+    year.replaceChildren(...[...years].sort().reverse().map(y=>new Option(y+'년',y)));
+    if(years.has(previous))year.value=previous;
+    drawDividends();
+  }catch{if(request===divRequest)status('divSum','원장 조회 실패',true)}
+}
+function drawDividends(){
+  if(!divData)return;
+  const c=txEl('divCurrency').value,id=scope(),year=txEl('divYear').value;
+  const values=Array(12).fill(null);
+  const list=txEl('divRows'),chart=txEl('divChart');list.replaceChildren();chart.replaceChildren();
+  const rows=divData.months.filter(([pid,m,unit])=>(!id||pid===id)&&unit===c&&m.startsWith(year));
+  for(const [pid,m,,v] of rows){
+    const i=Number(m.slice(-2))-1;
+    values[i]=(values[i]||0)+Number(v);
+    const line=node('div','');line.className='pair';
+    line.append(node('span',m+' · '+profileNames[pid]),node('strong',amountText(v)+' '+c));list.append(line);
+  }
+  const pending=Object.entries(divData.pending).filter(([pid])=>!id||pid===id).reduce((n,[,v])=>n+v,0);
+  status('divSum',rows.length?amountText(total(values.filter(x=>x!=null)))+' '+c:'이 기간에 확정된 배당 기록이 없습니다.');
+  status('divHint','전체 기간 검토 대기 '+pending+'건 · 원장에 확정된 입금만 표시합니다. 누락된 월은 0으로 계산하지 않습니다.');
+  chart.hidden=!rows.length;
+  if(!rows.length)return;
+  const max=Math.max(...values);
+  values.forEach((v,i)=>{
+    const col=node('span',''),bar=node('canvas','');bar.width=60;bar.height=116;
+    const ctx=bar.getContext('2d');
+    if(v!=null){
+      ctx.fillStyle=getComputedStyle(chart).getPropertyValue('--accent');
+      ctx.fillRect(8,116-v/max*116,44,v/max*116);
+    }
+    col.title=v==null?'미확인':amountText(v)+' '+c;
+    col.append(bar,node('span',(i+1)+'월'));chart.append(col);
+  });
+}
+txEl('divCurrency').onchange=txEl('divYear').onchange=drawDividends;
+
 function groupPositions(data,id){
   const groups=new Map();
   for(const row of data.positions){
@@ -375,8 +504,11 @@ function groupPositions(data,id){
     const priced=valid.filter(p=>p.market_value!=null&&rate);
     const value=total(priced.map(p=>p.market_value*rate));
     const profit=total(priced.map(p=>p.unrealized_pl==null?null:p.unrealized_pl*rate));
-    const price=valid.filter(p=>p.last_price!=null).sort((a,b)=>Date.parse(b.quote_received_at||b.as_of)-Date.parse(a.quote_received_at||a.as_of))[0]?.last_price;
-    return {key,rows,symbol,currency,name:stockLabel(symbol,currency,rows[0].name),quantity,price,value,profit,
+    const quote=valid.filter(p=>p.last_price!=null).sort((a,b)=>Date.parse(b.quote_received_at||b.as_of)-Date.parse(a.quote_received_at||a.as_of))[0];
+    const price=quote?.last_price??null;
+    const invested=total(priced.map(p=>p.cost!=null?Number(p.cost)*rate:
+      p.average_price!=null&&p.quantity!=null?Number(p.average_price)*Number(p.quantity)*rate:null));
+    return {key,rows,symbol,currency,quoteProfile:quote?.profile_id,invested,return:invested>0&&profit!=null?profit/invested:null,name:stockLabel(symbol,currency,rows[0].name),quantity,price,value,profit,
       partial:priced.length!==rows.length,average:quantity&&cost!=null?cost/quantity:null};
   });
 }
@@ -405,17 +537,28 @@ function drawOverview(){
   }
   const cash=total(money),profit=total(currentRows.map(x=>x.profit).filter(v=>v!=null));
   const subtotal=total([stock,cash].filter(v=>v!=null));
+  const profitable=currentRows.filter(r=>r.profit!=null&&r.value!=null);
+  const basis=total(profitable.map(r=>r.invested));
+  const gainRate=basis>0?profit/basis:null;
+  cashPanel(selected);
   const cards=txEl('overviewTotals');cards.replaceChildren();
   for(const [label,value,note,color] of [
     [equity==null?'확인 자산 소계':'순자산',won(equity??subtotal),equity==null?'미확인 잔고 제외':'증권사 대조 전'],
     ['주식 평가액',won(stock),currentRows.filter(x=>x.value!=null).length+'개 종목 · 원화 환산'],
     ['예수금',won(cash),equity>0&&cash!=null?'현금 비중 '+pct(cash/equity):'확인된 통화만 합산'],
-    ['평가손익',signed(profit),'보유 중인 주식 기준',tone(profit)]
+    ['평가손익',signed(profit),gainRate==null?'평가수익률 미확인':'평가수익률 '+pct(gainRate),tone(profit)]
   ]){
     const card=node('div','');card.className='metric';
     const strong=node('strong',value);strong.className=color||'';
     card.append(node('small',label),strong,node('span',note));cards.append(card);
   }
+  const hero=cards.firstElementChild,panel=txEl('cashBreakdown');
+  hero.tabIndex=0;hero.setAttribute('role','button');hero.setAttribute('aria-controls','cashBreakdown');
+  hero.setAttribute('aria-expanded',String(!panel.hidden));
+  const caption=hero.querySelector('small'),title=caption.textContent;
+  caption.textContent=title+' · 예수금 상세 ⌄';
+  hero.onclick=()=>{panel.hidden=!panel.hidden;hero.setAttribute('aria-expanded',String(!panel.hidden))};
+  hero.onkeydown=e=>{if(['Enter',' '].includes(e.key)){e.preventDefault();hero.click()}};
   status('fresh',kst(as_of)+' 기준');
   status('overviewFx','USD/KRW '+amountText(totals.fx_rate)+' · 원화 기준');
   status('exchange','USD/KRW '+shown(totals.fx_rate)+' · '+shown(fx?.source)+' · '+kst(fx?.received_at||fx?.as_of));
@@ -429,9 +572,8 @@ function drawOverview(){
   txEl('caveats').hidden=!alerts.childNodes.length;
   txEl('addFirst').hidden=Object.keys(profileRows).length>0;
   status('reviewLabel','확인할 잔고 및 연결 상태 ('+alerts.childNodes.length+')');
-  txEl('measure').querySelectorAll('option').forEach(o=>o.disabled=!!id&&o.value!=='marks');
-  txEl('measure').title=id?'계좌별로는 평가손익만 지원합니다. 투자손익과 수익률은 전체에서 확인하세요.':'그래프 항목';
-  if(id)txEl('measure').value='marks';
+  configureMeasure();
+  if(view==='dividend')drawDividends();
   drawTable();drawMix();drawChart();
 }
 function changeScope(){
@@ -443,7 +585,7 @@ function drawTable(){
   const expanded=new Set([...body.querySelectorAll('details[open]')].map(el=>el.dataset.key));
   body.replaceChildren();
   const query=txEl('search').value.trim().toLowerCase();
-  const rows=currentRows.filter(r=>(r.symbol+' '+r.name).toLowerCase().includes(query));
+  const rows=currentRows.filter(r=>(r.symbol+' '+r.name+' '+r.currency).toLowerCase().includes(query));
   rows.sort((a,b)=>sort==='name'?a.name.localeCompare(b.name,'ko'):(b[sort]??-Infinity)-(a[sort]??-Infinity));
   status('assetCount',String(rows.length));
   const denominator=total(currentRows.map(r=>r.value).filter(v=>v!=null));
@@ -452,14 +594,18 @@ function drawTable(){
     const money=n=>n==null?'—':(r.currency==='USD'?'$':'₩')+amountText(n,r.currency==='USD'?4:2);
     const multiple=r.rows.length>1;
     const first=node('span',label||r.name);
+    const mark=node('b',r.name.slice(0,2).toUpperCase());mark.setAttribute('aria-hidden','true');
+    mark.className='emblem dot'+([...r.symbol].reduce((n,c)=>n+c.charCodeAt(0),0)%5);
+    first.prepend(mark);
     const account=multiple?r.rows.length+'개 계좌':profileNames[r.rows[0].profile_id];
     first.append(node('small',r.partial?'일부 평가 제외':(label?r.name:account)));
+    if(showPrices){quoteLine(el,first,r,money);return el}
     const quantity=node('span',amountText(r.quantity,6));
     const value=node('span',r.value==null?'—':won(r.value));
     value.append(node('small',amountText(r.quantity,6)+'주'));
     const result=node('span',signed(r.profit));result.className=tone(r.profit);
     const weight=denominator>0&&r.value!=null?pct(r.value/denominator):'—';
-    result.append(node('small',weight));
+    result.append(node('small',pct(r.return)));
     el.append(first,quantity,node('span',money(r.average)),node('span',money(r.price)),value,result,node('span',weight));
     return el;
   }
@@ -492,32 +638,37 @@ function drawMix(){
   }
   const sorted=[...parts].filter(([,v])=>v>0).sort((a,b)=>b[1]-a[1]),sum=total(sorted.map(x=>x[1]));
   if(!sum){list.textContent='평가액 확인 대기';return}
-  const visible=sorted.slice(0,5);
-  if(sorted.length>5)visible.push([null,total(sorted.slice(5).map(x=>x[1]))]);
+  const visible=sorted;
   let angle=-Math.PI/2;
   for(const [i,[key,value]] of visible.entries()){
     const label=key==null?'기타':split==='account'?profileNames[key]:split==='symbol'?currentRows.find(r=>r.symbol===key)?.name||key:key;
     const next=angle+Math.PI*2*value/sum;
-    ctx.beginPath();ctx.arc(180,180,143,angle,next);ctx.lineWidth=54;ctx.strokeStyle=swatches[i];ctx.stroke();angle=next;
-    const item=node('div','');item.className='key';
-    const dot=node('i','');dot.className='dot'+i;
+    ctx.beginPath();ctx.arc(180,180,143,angle,next);ctx.lineWidth=54;ctx.strokeStyle=swatches[i%swatches.length];ctx.stroke();angle=next;
+    const item=node('button','');item.className='key';
+    item.onclick=()=>{
+      if(split==='account'){txEl('portfolioFilter').value=key;changeScope()}
+      else{txEl('search').value=key;drawTable()}
+      txEl('assets').scrollIntoView({block:'start',behavior:'smooth'});
+    };
+    const dot=node('i','');dot.className='dot'+(i%swatches.length);
     const name=node('span',label);name.title=label;
-    item.append(dot,name,node('b',pct(value/sum)));list.append(item);
+    item.append(dot,name,node('b',pct(value/sum)),node('small',won(value)));list.append(item);
   }
   ctx.textAlign='center';ctx.fillStyle=getComputedStyle(canvas).color;ctx.font='bold 52px system-ui';ctx.fillText(sorted.length,180,184);
   ctx.font='26px system-ui';ctx.fillText({symbol:'종목',currency:'통화',account:'계좌'}[split],180,224);
 }
 function drawChart(){
-  if(!portfolioCache||txEl('overview').hidden)return;
+  if(!portfolioCache||txEl('overview').hidden||txEl('chartPanel').hidden)return;
   const plot=txEl('plot'),metric=txEl('measure').value;
   plot.replaceChildren();
   const history=book?.charts?.[range]||[];
   const size=plot.clientWidth<440?6:10;
   const end=Math.max(0,history.length-offset);
   const points=history.slice(Math.max(0,end-size),end).map(p=>({
+    stamp:p.end,
     label:range==='year'?p.end.slice(0,4):range==='month'?p.end.slice(2,7):p.end.slice(5),
     title:p.start===p.end?p.end:p.start+' ~ '+p.end,
-    value:metric==='marks'?p.marks[scope()||'all']:p[metric]
+    value:['stocks','marks'].includes(metric)?p[metric]?.[scope()||'all']:p[metric]
   }));
   txEl('paging').hidden=history.length<=size;
   txEl('older').disabled=end<=size;txEl('newer').disabled=!offset;
@@ -525,11 +676,12 @@ function drawChart(){
   const bars=firstDay?currentRows.filter(x=>x.profit!=null).sort((a,b)=>Math.abs(b.profit)-Math.abs(a.profit)).slice(0,size).map(x=>({label:x.name,title:x.name,value:x.profit})):points;
   const values=bars.filter(p=>p.value!=null).map(p=>Number(p.value));
   const periodName={day:'일간',week:'주간',month:'월간',year:'연간'}[range];
-  const hint=firstDay?'첫 기록 · 종목별 평가손익 (절댓값순)':metric==='marks'?periodName+' · 마지막 평가손익 · 미확인 제외':periodName+' · 순입출금 제외 · 빈칸은 미확인';
+  const assetMode=view==='assets';
+  const hint=assetMode?periodName+' · 마지막 '+(metric==='stocks'?'확인 주식 평가액 · 현금 제외':'전체 순자산 · 입출금 포함'):firstDay?'첫 기록 · 종목별 평가손익 (절댓값순)':metric==='marks'?periodName+' · 마지막 평가손익 · 미확인 제외':periodName+' · 순입출금 제외 · 빈칸은 미확인';
   status('caption',hint);
   if(!values.length){
-    plot.append(node('p',metric==='marks'?'평가손익 기록을 기다리고 있습니다.':'순자산과 입출금이 확인된 기간이 없습니다.'));
-    if(metric!=='marks')status('caption','더보기 → 성과 검산에서 외부 현금 흐름을 확인하세요.');
+    plot.append(node('p',assetMode?'확인된 자산 기록이 없습니다.':metric==='marks'?'평가손익 기록을 기다리고 있습니다.':'순자산과 입출금이 확인된 기간이 없습니다.'));
+    if(!assetMode&&metric!=='marks')status('caption','더보기 → 성과 검산에서 외부 현금 흐름을 확인하세요.');
     return;
   }
   const canvas=node('canvas','');canvas.tabIndex=0;
@@ -537,19 +689,37 @@ function drawChart(){
   if(!w)return;
   canvas.width=w*scale;canvas.height=h*scale;plot.append(canvas);
   const ctx=canvas.getContext('2d');ctx.scale(scale,scale);
-  const hi=Math.max(0,...values),lo=Math.min(0,...values);
+  const hi=Math.max(0,...values),min=Math.min(...values);
+  const lo=assetMode?min-Math.max(1,(hi-min)*.15):Math.min(0,min);
   const y=v=>20+(hi-v)/(hi-lo||1)*(h-60);
   const step=w/bars.length,bw=Math.min(38,step*.56);
   const style=getComputedStyle(plot);
-  const format=v=>metric==='twr'?pct(v):signed(v);
+  const format=v=>metric==='twr'?pct(v):assetMode?won(v):signed(v);
   const read=i=>bars[i].title+' · '+(bars[i].value==null?'미확인':format(Number(bars[i].value)));
   canvas.setAttribute('aria-label',bars.map((_,i)=>read(i)).join(', '));
-  ctx.fillStyle=style.getPropertyValue('--edge');ctx.fillRect(0,y(0),w,1);
+  ctx.fillStyle=style.getPropertyValue('--edge');ctx.fillRect(0,y(assetMode?lo:0),w,1);
+  if(assetMode){
+    ctx.strokeStyle=style.getPropertyValue('--accent');ctx.lineWidth=2.5;
+    ctx.beginPath();
+    bars.forEach((p,i)=>{
+      if(p.value==null)return;
+      const prev=i?new Date(bars[i-1].stamp):null,now=new Date(p.stamp);
+      const index=d=>range==='year'?d.getUTCFullYear():range==='month'?12*d.getUTCFullYear()+d.getUTCMonth():range==='week'?Math.floor((d.getTime()/86400000+3)/7):d.getTime()/86400000;
+      if(!i||bars[i-1].value==null||index(now)-index(prev)!==1)ctx.moveTo((i+.5)*step,y(Number(p.value)));
+      else ctx.lineTo((i+.5)*step,y(Number(p.value)));
+    });
+    ctx.stroke();
+  }
   ctx.textAlign='center';ctx.font='11px system-ui';
   bars.forEach((p,i)=>{
     const x=(i+.5)*step,v=Number(p.value);
     ctx.fillStyle=style.getPropertyValue('--dim');ctx.fillText(p.label,x,h-8,step-4);
     if(p.value==null)return;
+    if(assetMode){
+      ctx.fillStyle=style.getPropertyValue('--accent');ctx.beginPath();ctx.arc(x,y(v),4,0,Math.PI*2);ctx.fill();
+      ctx.fillText(Math.abs(v)>=10000?amountText(v/10000,1)+'만':amountText(v,0),x,y(v)-9,step-3);
+      return;
+    }
     ctx.fillStyle=style.getPropertyValue(v>0?'--plus':v<0?'--minus':'--dim');
     ctx.beginPath();ctx.roundRect(x-bw/2,Math.min(y(0),y(v)),bw,Math.max(1,Math.abs(y(v)-y(0))),3);ctx.fill();
     const short=metric==='twr'?pct(v):Math.abs(v)>=10000?amountText(v/10000,1)+'만':amountText(v,0);
@@ -615,6 +785,12 @@ txEl('target').onchange=()=>{localStorage.targetCash=txEl('target').value};
 async function updateHistory(result){
   const initial=!book;
   book=result||await api('/api/history',{});
+  priceSeries.clear();
+  for(const entry of book.prices||[]){
+    const key=entry.slice(0,3).join(':');
+    if(!priceSeries.has(key))priceSeries.set(key,[]);
+    priceSeries.get(key).push(entry);
+  }
   if(initial)txEl('watch').value=book.settings.watch.join(', ');
   drawOverview();drawRisk();drawNotes();
   const effects=txEl('effects');effects.replaceChildren();

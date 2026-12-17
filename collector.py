@@ -19,6 +19,10 @@ def collect(app):
         state["history"] = "저장" if saved else "기존 기록 유지"
     except Exception:
         state["history"] = "저장 실패"
+    try:
+        daily.save_prices(app.HOME,data)
+    except Exception:
+        state["prices"]="시세 기록 실패"
     last = monotonic()
     return data
 
@@ -68,6 +72,11 @@ def dashboard(app, path, data):
     import monitor
     import performance
     with gate:
+        if path == "/api/dividends":
+            from datetime import datetime
+            with closing(app.connect()) as profiles, closing(ledger.connect()) as db:
+                ids={p[0] for p in profiles.execute("SELECT id FROM profiles WHERE authorized=1")}
+                return performance.dividends(db,ids,str(datetime.now(daily.KST).date()))
         if path == "/api/market":
             return monitor.prices(app)
         if path == "/api/settings":
@@ -80,5 +89,5 @@ def dashboard(app, path, data):
             result["risk"]["basket"] = monitor.look_through(result["risk"],monitor.preferences(app.HOME)["notes"])
             return result
         rows = daily.history(app.HOME)
-        return dict(history=rows, charts=performance.chart_series(app.HOME), attribution=performance.attribution(app.HOME), periods=performance.periods(rows),
+        return dict(history=rows, prices=daily.prices(app.HOME), charts=performance.chart_series(app.HOME), attribution=performance.attribution(app.HOME), periods=performance.periods(rows),
                     settings=monitor.preferences(app.HOME), state=state.copy())

@@ -817,7 +817,7 @@ class Handler(BaseHTTPRequestHandler):
                 import macro
                 result = macro.observations()
             elif self.path == "/api/mock": result = mock_check()
-            elif self.path in ("/api/portfolio","/api/market","/api/settings","/api/history","/api/flow"):
+            elif self.path in ("/api/portfolio","/api/market","/api/dividends","/api/settings","/api/history","/api/flow"):
                 import collector, sys
                 try:
                     result = collector.dashboard(sys.modules[__name__], self.path, data)

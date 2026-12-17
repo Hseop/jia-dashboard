@@ -117,11 +117,17 @@ def chart_series(home):
             day = date.fromisoformat(stamp)
             accounts = json.loads(detail)
             marks = {}
+            stocks = defaultdict(list)
             amounts = defaultdict(list)
             for pid,account in accounts.items():
                 for row in account.get("positions") or []:
                     rate = D(1) if row["currency"]=="KRW" else D(fx) if fx and row["currency"]=="USD" else None
                     pl = row.get("unrealized_pl")
+                    if row.get("stale") or row.get("balance_status")=="needs_confirmation":
+                        continue
+                    if rate and row.get("market_value") is not None:
+                        stocks[pid].append(D(row["market_value"])*rate)
+                        stocks["all"].append(D(row["market_value"])*rate)
                     if rate and row.get("market_value") is not None and pl is not None:
                         amounts[pid].append(D(pl)*rate)
                         amounts["all"].append(D(pl)*rate)
@@ -135,7 +141,8 @@ def chart_series(home):
             for key,start in (("day",day),("week",day-timedelta(days=day.weekday())),
                               ("month",day.replace(day=1)),("year",day.replace(day=1,month=1))):
                 point=periods[key].setdefault(str(start),dict(start=stamp,profit="0",factor=D(1)))
-                point.update(end=stamp,marks=marks)
+                point.update(end=stamp,marks=marks,nav=nav,
+                             stocks={pid:str(sum(items)) for pid,items in stocks.items()})
                 if prev is None:
                     continue
                 if not verified or point["profit"] is None:
@@ -154,3 +161,25 @@ def chart_series(home):
                 factor=None
             p["twr"]=float(factor-1) if factor is not None else None
     return periods
+
+def dividends(db, profiles, today):
+    """Only confirmed positive receipts enter the monthly subtotals."""
+    from collections import defaultdict
+    amounts = defaultdict(D)
+    pending = defaultdict(int)
+    for row in db.execute("""SELECT b.profile,n.day,n.currency,n.amount,c.at
+            FROM normalized n JOIN collected s USING(id) JOIN batch b ON b.id=s.batch
+            LEFT JOIN confirmed c ON c.id=n.id
+            WHERE n.kind='DIVIDEND' AND b.status='complete' AND b.source IN ('csv','manual','toss','kis')
+            AND (b.source NOT IN ('toss','kis') OR NOT EXISTS
+              (SELECT 1 FROM batch newer WHERE newer.profile=b.profile AND newer.source=b.source
+               AND newer.status='complete' AND newer.id>b.id AND n.day BETWEEN newer.start AND newer.end))"""):
+        pid,day,currency,amount,confirmed=row
+        if pid not in profiles or not day or day>today:
+            continue
+        if not confirmed or currency not in ('KRW','USD') or not amount or D(amount)<=0:
+            pending[pid]+=1
+            continue
+        amounts[pid,day[:7],currency]+=D(amount)
+    return dict(months=[[pid,month,c,str(value)] for (pid,month,c),value in sorted(amounts.items())],
+                pending=dict(pending))
