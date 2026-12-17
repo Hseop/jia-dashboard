@@ -162,6 +162,8 @@ async function ledgerAction(action) {
   const profile=txEl('txAccount').value;
   const toss=profileRows[profile]?.broker==='toss' && profileRows[profile]?.mode==='api';
   txEl('txExec').hidden=!toss;
+  txEl('txSnapshot').hidden=profileRows[profile]?.mode!=='api'||profileRows[profile]?.environment!=='real';
+  if(action==='snapshot'&&!confirm('현재 API 잔고를 새 검산 시작점으로 저장할까요? 이전 거래와 기초잔고는 보존됩니다.')) return;
   txEl('txAudit').hidden=!toss;
   txEl('txOverview').hidden=true;
   txEl('txBasis').textContent=action==='executions'
@@ -204,15 +206,17 @@ async function ledgerAction(action) {
     txEl('txDuplicates').textContent='재수집 제외 '+o.archived+'행'+(toss?' · API 반복 확인 '+o.repeated+'그룹 (보존)':'');
     txEl('txWaiting').textContent='검산 대기 · '+o.reasons.join(' · ');
     txEl('txOverview').hidden=false;
-    txEl('txInfo').textContent='기초잔고 기준 시각 · '+(value.baseline||'등록 대기');
+    txEl('txInfo').textContent=(value.automatic?'API 기초잔고 · 오늘까지 동기화 시 자동 검산 · ':'기초잔고 기준 시각 · ')+
+      (value.baseline||'등록 대기')+(value.unknown.length?' · 예수금 미확인 '+value.unknown.join(', '):'');
     for(const r of value.rows) addCells(txEl('txRows'),[r.trade,r.settlement,r.kind,r.symbol,r.quantity,r.currency,r.amount,r.repeated ? shown(r.state)+' · API 반복 확인' : r.duplicate ? shown(r.state)+' · 중복 후보' : r.state,r.source]);
     status('txStatus',value.rows.length+'건 · 검증 대기');
     if(value.result) {
       const r=value.result;
       const lines=['잠정 검산 · '+r.observed_at,'예상 / 증권사 / 차이'];
       for(const [key,v] of [...Object.entries(r.cash),...r.positions.map(p=>[p.symbol+' '+p.currency,p])])
-        lines.push(key+'  '+[v.expected,v.observed,v.difference].map(shown).join(' / '));
+        lines.push(key+'  '+[v.expected,v.observed,v.difference].map(x=>x==null?'미확인':shown(x)).join(' / '));
       const reasons={
+        opening_activity_changed:'기준 시점 거래 변경',cash_unavailable:'예수금 미제공 통화',
         missing_days:'수집 누락 일수',failed_days:'수집 실패 일수',unverified_days:'수집 기준 시각 미충족 일수',
         kis_cash_and_overseas_unverified:'한투 현금·해외 거래',pending_scan_unverified:'미결제 조회',
         trade_date_unverified:'매매일 미확인 수량',boundary_day_unverified:'기준일 내 거래 시각',

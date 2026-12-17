@@ -1,5 +1,6 @@
 """Portfolio's local transaction actions."""
 import ledger_audit
+import ledger_snapshot
 from contextlib import closing
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -99,21 +100,32 @@ def handle(data):
         start, end = (date.fromisoformat(data[k]) if data.get(k) else None for k in ("start", "end"))
         if start and end and start > end:
             raise app.LabError("조회 기간을 확인하세요")
-        if action == "sync":
-            end = end or datetime.now(KST).date()
-            start = start or end - timedelta(days=6)
-            if (end-start).days > 366 or not ledger.sync(db, profile, start, end):
-                raise app.LabError("동기화 미완료 · 계좌 연결과 기간(최대 1년)을 확인하고 재시도하세요")
+        if action == "snapshot":
+            ledger_snapshot.capture(db, profile)
         elif action == "csv":
             ledger.import_data(db, pid, data["csv"].encode())
         elif action == "opening":
             save(db, pid, data)
-        baseline = db.execute("SELECT at FROM baseline WHERE profile=? ORDER BY at DESC LIMIT 1", (pid,)).fetchone()
+        baseline = db.execute("""SELECT b.at, a.at IS NOT NULL AS api FROM baseline b
+            LEFT JOIN api_opening a USING(profile,at) WHERE b.profile=? ORDER BY b.at DESC LIMIT 1""",
+            (pid,)).fetchone()
+        automatic = bool(baseline and baseline["api"])
+        unknown = [r[0] for r in db.execute("""SELECT currency FROM opening_cash_at
+            WHERE profile=? AND at=? AND amount IS NULL""", (pid, baseline[0]))] if baseline else []
         result = None
-        if action == "compare":
+        if action == "sync":
+            end = end or datetime.now(KST).date()
+            if start and (end-start).days > 366:
+                raise app.LabError("한 번에 최대 1년을 선택하세요")
+            if automatic and end == datetime.now(KST).date():
+                result = ledger_snapshot.automatic(db, profile, baseline[0], start, end)
+            elif not ledger.sync(db, profile, start or end - timedelta(days=6), end):
+                raise app.LabError("동기화 미완료 · 재시도하세요")
+        elif action == "compare":
             if not baseline or profile["mode"] != "api":
                 raise app.LabError("API 계좌에 기초잔고를 먼저 등록하세요")
-            result = run(db, profile, baseline[0])
+            result = (ledger_snapshot.automatic(db, profile, baseline[0]) if automatic
+                      else run(db, profile, baseline[0]))
         if action == "audit":
             ledger_audit.verify_repeats(db, profile)
         db.execute("BEGIN")
@@ -125,4 +137,5 @@ def handle(data):
             rows = [display_row(row) for row in current
                     if (not start or (row["day"] and row["day"] >= str(start)))
                     and (not end or (row["day"] and row["day"] <= str(end)))]
-        return dict(rows=rows, baseline=baseline[0] if baseline else None, result=result, overview=overview)
+        return dict(rows=rows, baseline=baseline[0] if baseline else None, result=result, overview=overview,
+                    automatic=automatic, unknown=unknown)

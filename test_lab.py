@@ -10,6 +10,11 @@ import portfolio
 
 
 class LabTests(unittest.TestCase):
+    def setUp(self):
+        isolated = patch.object(lab, "mac_keychain", return_value=None)
+        isolated.start()
+        self.addCleanup(isolated.stop)
+
     def tearDown(self):
         lab._TOKENS.clear()
 

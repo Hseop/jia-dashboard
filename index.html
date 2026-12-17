@@ -13,7 +13,7 @@
 <div class="grid"><div><strong id="txDates"></strong><p id="txSpan"></p></div>
 <div><strong id="txGaps"></strong><p id="txDuplicates"></p></div></div>
 <p id="txWaiting" role="status"></p></div>
-<p id="txInfo"></p><details><summary>기초잔고 등록</summary>
+<p id="txInfo"></p><button id="txSnapshot" data-action="snapshot" hidden>현재 API 잔고를 기초잔고로 등록</button><details><summary>기초잔고 등록</summary>
 <label>기준 시각 (한국시간)<input id="txAt" type="datetime-local"></label>
 <label>원화 예수금<input id="txKrw" type="number" step="any"></label><label>달러 예수금<input id="txUsd" type="number" step="any"></label>
 <label>보유종목 · 한 줄에 종목,통화,수량,총 취득원가<textarea id="txPositions" placeholder="AAPL,USD,2,300"></textarea></label>

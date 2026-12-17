@@ -136,10 +136,11 @@ class LedgerTests(unittest.TestCase):
         with self.db:
             self.db.execute("DROP TABLE repeat_check")
             self.db.execute("DROP INDEX collected_digest")
+            self.db.execute("DROP TABLE api_opening")
             self.db.execute("DROP TABLE baseline")
             self.db.execute("PRAGMA user_version=4")
         with contextlib.closing(ledger.connect()) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 6)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 7)
         with ledger_web.gate:
             self.assertFalse(ledger_web.gate.acquire(False))
 
@@ -239,3 +240,42 @@ class LedgerTests(unittest.TestCase):
         self.record("toss", [], "failed")
         result = audit.summary(self.db, profile, audit.active(self.db, profile), None)
         self.assertEqual((result["disappeared"], result["failed"]), (1, 7))
+
+    def test_api_opening_unknown_cash_preserves_history(self):
+        import ledger_snapshot
+        import ledger_reconcile
+        from datetime import datetime, timedelta
+        now = datetime.now(ledger_reconcile.KST)
+        at = now.isoformat()
+        profile = dict(id="test", broker="toss", mode="api", authorized=True, environment="real")
+        snap = dict(profile_id="test", broker="toss", source="api", as_of=at,
+                    positions=[dict(symbol="XYZ", currency="USD", quantity="4", average_price=None)],
+                    cash={c: dict(status="unavailable", amount=None) for c in ("KRW", "USD")})
+        self.record("toss", [dict(transactionType="BUY", quantity="4", currency="USD",
+                                  symbol="XYZ", settled=True, settlementDate="2026-01-02")])
+        with patch.object(ledger, "sync", return_value=True), patch.object(
+                ledger_snapshot, "fresh", return_value=snap):
+            ledger_snapshot.capture(self.db, profile)
+        self.assertEqual(len(self.visible()), 1)
+        newer = dict(snap, as_of=(now + timedelta(minutes=1)).isoformat())
+        result = ledger_reconcile.compare(self.db, profile, at, newer)
+        self.assertEqual(result["positions"][0]["difference"], "0")
+        self.assertIsNone(result["cash"]["USD"]["expected"])
+        self.assertEqual(result["status"], "provisional")
+        self.assertEqual(self.db.execute("SELECT count(*) FROM confirmed").fetchone()[0], 0)
+        ledger.purge_profile("test")
+        self.assertEqual(self.db.execute("SELECT count(*) FROM api_opening").fetchone()[0], 0)
+
+    def test_api_cutoff_excludes_earlier_rows_and_includes_later_movements(self):
+        from ledger_reconcile import compare
+        at = "2026-01-03T10:00:00+09:00"
+        with self.db:
+            self.db.execute("INSERT INTO baseline VALUES('test',?,0)", (at,))
+            self.db.execute("INSERT INTO api_opening VALUES('test',?,'{}')", (at,))
+            self.db.execute("INSERT INTO opening_cash_at VALUES('test',?,'KRW','100')", (at,))
+        self.record("csv", [dict(day=day, kind="DEPOSIT", currency="KRW", symbol="",
+                                 quantity="", amount="10") for day in ("2026-01-02","2026-01-04")])
+        observed = dict(as_of="2026-01-05T10:00:00+09:00", positions=[],
+                        cash={"KRW": dict(amount="110",status="reported")})
+        result = compare(self.db, {"id":"test"}, at, observed)
+        self.assertEqual(result["cash"]["KRW"]["expected"], "110")

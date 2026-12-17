@@ -24,11 +24,14 @@ def compare(db, profile, baseline, snapshot):
     if cutoff <= baseline:
         raise ValueError("증권사 잔고가 기초잔고보다 최신이어야 합니다")
     profile_id = profile["id"]
+    api = db.execute("SELECT boundary FROM api_opening WHERE profile=? AND at=?",
+                     (profile_id, baseline.isoformat())).fetchone()
+    original = Counter(json.loads(api[0])) if api else Counter()
     cash = {r["currency"]: Decimal(r["amount"]) for r in db.execute(
         "SELECT currency,amount FROM opening WHERE profile=? AND day=?",
-        (profile_id, baseline.date().isoformat()))} if baseline.hour == baseline.minute == baseline.second == baseline.microsecond == 0 else {}
+        (profile_id, baseline.date().isoformat()))} if not api and baseline.hour == baseline.minute == baseline.second == baseline.microsecond == 0 else {}
     cash.update({r["currency"]: Decimal(r["amount"]) for r in db.execute(
-        "SELECT currency,amount FROM opening_cash_at WHERE profile=? AND at=?",
+        "SELECT currency,amount FROM opening_cash_at WHERE profile=? AND at=? AND amount IS NOT NULL",
         (profile_id, baseline.isoformat()))})
     holdings = defaultdict(Decimal)
     for row in db.execute("SELECT * FROM opening_position WHERE profile=? AND at=?",
@@ -62,7 +65,7 @@ def compare(db, profile, baseline, snapshot):
             if not pending or pending[0] != "complete" or timestamp(pending[1]) < cutoff:
                 issues["pending_scan_unverified"] += 1
     files = db.execute("""SELECT start,end FROM batch WHERE profile=? AND source='csv'
-                          AND start IS NOT NULL ORDER BY start""", (profile_id,))
+                          AND end>=? AND start<=? ORDER BY start""", (profile_id, str(baseline.date()), str(cutoff.date())))
     latest_end = ""
     for start, end in files:
         if start <= latest_end:
@@ -71,6 +74,21 @@ def compare(db, profile, baseline, snapshot):
     args = Namespace(profile=profile_id, history=False, owner=None, broker=None, account=None,
                      symbol=None, kind=None, currency=None, start=None, end=None)
     rows = list(ledger.entries(db, {profile_id: profile}, args))
+    if api:
+        issues["cash_unavailable"] = 2 - len(cash)
+        if not issues["cash_unavailable"]:
+            del issues["cash_unavailable"]
+        later = []
+        for row in rows:
+            if row["source"] != "toss_pending" and not str(baseline.date()) <= (row["day"] or "") <= str(cutoff.date()):
+                continue
+            if original[row["digest"]]:
+                original[row["digest"]] -= 1
+            else:
+                later.append(row)
+        rows = later
+        if sum(original.values()):
+            issues["opening_activity_changed"] = sum(original.values())
     candidates = defaultdict(list)
     for row in rows:
         key = tuple(row[k] or "" for k in ("day", "kind", "currency", "symbol"))
@@ -86,7 +104,11 @@ def compare(db, profile, baseline, snapshot):
             issues["transfer_pair_unverified"] += 1
         if not day or day < str(baseline.date()) or day > str(cutoff.date()):
             continue
-        if day in (str(baseline.date()), str(cutoff.date())):
+        if day == str(baseline.date()) or (not api and day == str(cutoff.date())):
+            if api and symbol:
+                unknown_positions.add((currency, symbol))
+            if api:
+                cash.pop(currency, None)
             issues["boundary_day_unverified"] += 1
             continue
         matches = candidates[day, kind, currency, symbol or ""]
@@ -145,18 +167,27 @@ def compare(db, profile, baseline, snapshot):
     }
 
 
-def run(db, profile, baseline):
+def run(db, profile, baseline, snapshot=None):
     marker = db.execute("SELECT positions FROM baseline WHERE profile=? AND at=?", (profile["id"], baseline)).fetchone()
     cash = db.execute("SELECT currency FROM opening_cash_at WHERE profile=? AND at=?", (profile["id"], baseline))
     count = db.execute("SELECT count(*) FROM opening_position WHERE profile=? AND at=?", (profile["id"], baseline)).fetchone()[0]
     if not marker or marker[0] != count or {r[0] for r in cash} != {"KRW", "USD"}:
         raise app.LabError("기초잔고 전체 등록을 확인하세요")
+    if snapshot is None:
+        snapshot = cached_snapshot(profile)
+    return checked_snapshot(db, profile, baseline, snapshot)
+
+
+def cached_snapshot(profile):
     with app.connect() as profiles:
         row = profiles.execute("SELECT data_json FROM account_snapshots WHERE profile_id=?",
                                (profile["id"],)).fetchone()
     if row is None:
         raise app.LabError("포트폴리오에서 증권사 잔고를 먼저 갱신하세요")
-    snapshot = json.loads(row["data_json"])
+    return json.loads(row["data_json"])
+
+
+def checked_snapshot(db, profile, baseline, snapshot):
     age = datetime.now(KST) - timestamp(snapshot["as_of"])
     if (snapshot.get("stale") or snapshot.get("source") != "api" or snapshot.get("profile_id") != profile["id"]
             or snapshot.get("broker") != profile["broker"] or not timedelta(0) <= age <= timedelta(minutes=10)):

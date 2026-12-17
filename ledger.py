@@ -60,7 +60,7 @@ def connect():
                 db.execute("UPDATE collected SET payload=?,digest=? WHERE id=?",
                            (payload, digest, row["id"]))
             db.execute("PRAGMA user_version=2")
-        elif version not in (2, 3, 4, 5, 6):
+        elif version not in (2, 3, 4, 5, 6, 7):
             raise ValueError("지원하지 않는 원장 DB 버전")
         if version < 3:
             db.execute("""CREATE TABLE opening_cash_at(profile TEXT, at TEXT, currency TEXT,
@@ -77,6 +77,11 @@ def connect():
                        day TEXT, outcome TEXT, checked_at TEXT, PRIMARY KEY(batch,day))""")
             db.execute("CREATE INDEX collected_digest ON collected(digest,batch)")
             db.execute("PRAGMA user_version=6")
+        if version < 7:
+            db.execute("""CREATE TABLE api_opening(profile TEXT, at TEXT, boundary TEXT NOT NULL,
+                       PRIMARY KEY(profile,at), FOREIGN KEY(profile,at) REFERENCES baseline(profile,at)
+                       ON DELETE CASCADE)""")
+            db.execute("PRAGMA user_version=7")
     return db
 
 
