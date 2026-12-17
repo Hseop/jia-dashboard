@@ -37,7 +37,12 @@ def compare(db, profile, baseline, snapshot):
     for row in db.execute("SELECT * FROM opening_position WHERE profile=? AND at=?",
                           (profile_id, baseline.isoformat())):
         holdings[row["currency"], row["symbol"]] = Decimal(row["quantity"])
+    initial_cash = dict(cash)
+    initial_holdings = dict(holdings)
     issues = Counter()
+    notes = defaultdict(set)
+    flows = defaultdict(lambda: defaultdict(Decimal))
+    activity = Counter()
     if profile.get("broker") in ("kis", "toss"):
         windows = db.execute("""SELECT start,end,status,at FROM batch WHERE profile=? AND source=?
                               AND end>=? AND start<=? ORDER BY id""",
@@ -97,14 +102,37 @@ def compare(db, profile, baseline, snapshot):
     seen_orders = Counter(r["source_key"] for r in rows if r["grain"] == "order_cumulative")
     for row in rows:
         day, kind, currency, symbol = (row[k] or "" for k in ("day", "kind", "currency", "symbol"))
+        if row["source"] != "toss_pending" and (not day or day < str(baseline.date()) or day > str(cutoff.date())):
+            continue
+        activity[kind] += 1
+        position = (currency, symbol)
         if row["source"] == "toss_pending":
+            notes[position].add("미결제 거래의 보유수량 반영 시점 미확인")
+            notes[currency].add("미결제 금액 제외")
+            if symbol:
+                unknown_positions.add(position)
             issues["pending_or_canceled"] += 1
             continue
         if kind.startswith(("TRANSFER", "EXCHANGE")):
             issues["transfer_pair_unverified"] += 1
-        if not day or day < str(baseline.date()) or day > str(cutoff.date()):
-            continue
-        if day == str(baseline.date()) or (not api and day == str(cutoff.date())):
+            notes[currency].add("환전·이체 상대 내역 연결 미확인")
+        timed = False
+        if api and row["source"] == "toss" and row["state"] == "settled" and day in (str(baseline.date()), str(cutoff.date())):
+            payload = db.execute("SELECT payload FROM collected WHERE id=?", (row["id"],)).fetchone()
+            processed = json.loads(payload[0]).get("transactionTime")
+            if processed:
+                try:
+                    when = timestamp(processed.replace("Z", "+00:00"))
+                    timed = str(when.date()) == day
+                    if timed and not baseline < when <= cutoff:
+                        activity[kind] -= 1
+                        continue
+                except (ValueError, AttributeError):
+                    pass
+        if not timed and (day == str(baseline.date()) or
+                          (day == str(cutoff.date()) and (not api or row["source"] == "toss"))):
+            notes[position].add("기준 시각과 거래의 선후 관계 미확인")
+            notes[currency].add("기준 시각과 거래의 선후 관계 미확인")
             if api and symbol:
                 unknown_positions.add((currency, symbol))
             if api:
@@ -113,29 +141,40 @@ def compare(db, profile, baseline, snapshot):
             continue
         matches = candidates[day, kind, currency, symbol or ""]
         if len(matches) > 1 and any(r["source"] in ("manual", "csv") for r in matches):
+            notes[currency].add("CSV·수동 거래 중복 후보 제외")
+            notes[position].add("CSV·수동 거래 중복 후보 제외")
             issues["possible_import_overlap"] += 1
             continue
-        if row["state"] in ("canceled", "pending") or row["source"] == "toss_pending":
+        if row["state"] in ("canceled", "pending"):
+            notes[currency].add("취소·미결제 거래 제외")
+            notes[position].add("취소·미결제 거래 제외")
             issues["pending_or_canceled"] += 1
             continue
         cumulative = row["grain"] == "order_cumulative"
         if cumulative and (not row["source_key"] or seen_orders[row["source_key"]] != 1):
+            notes[position].add("누적 주문 식별 불가 또는 중복")
             issues["ambiguous_cumulative_order"] += 1
             continue
         if row["source"] == "toss" and row["state"] != "settled":
+            notes[currency].add("결제 상태 미확인")
             issues["unknown_settlement"] += 1
             continue
         if row["source"] == "toss" and symbol and kind in ("BUY", "SELL"):
             unknown_positions.add((currency, symbol))
+            notes[position].add("결제 내역에서 실제 매매일을 확인할 수 없음")
             issues["trade_date_unverified"] += 1
             symbol = None
         if cumulative:
+            notes[position].add("주문 누적 수량 기준 · 부분 체결·정정 미확인")
+            notes[currency].add("한투 주문 금액은 결제 현금에서 제외")
             issues["partial_or_correction_unverified"] += 1
         if symbol and row["quantity"] is not None and kind in (
             "BUY", "SELL", "SECURITIES_TRANSFER_IN", "SECURITIES_TRANSFER_OUT"
         ):
             direction = -1 if kind in ("SELL", "SECURITIES_TRANSFER_OUT") else 1
-            holdings[currency, symbol] += Decimal(row["quantity"]) * direction
+            change = Decimal(row["quantity"]) * direction
+            holdings[position] += change
+            flows[position][kind] += change
         if cumulative:
             issues["order_amount_not_settled_cash"] += 1
         elif currency in cash and row["amount"] is not None and kind in ledger.KINDS - {
@@ -147,21 +186,36 @@ def compare(db, profile, baseline, snapshot):
             ):
                 value = -value
             cash[currency] += value
+            flows[currency][kind] += value
+        elif kind not in ("SECURITIES_TRANSFER_IN", "SECURITIES_TRANSFER_OUT"):
+            notes[currency].add("기초 예수금 또는 거래 순액·유형 미확인")
     actual = defaultdict(Decimal)
     for row in snapshot["positions"]:
         actual[row["currency"], row["symbol"]] += Decimal(row["quantity"])
 
-    def difference(expected, observed):
-        return dict(expected=str(expected) if expected is not None else None,
-                    observed=str(observed) if observed is not None else None,
-                    difference=str(expected - observed) if None not in (expected, observed) else None)
+    def difference(key, opening, expected, observed):
+        delta = expected - observed if expected is not None and observed is not None else None
+        if opening is None:
+            notes[key].add("기초 예수금 미제공")
+        if observed is None:
+            notes[key].add("현재 API 예수금 미제공")
+        if delta:
+            if any(issues[k] for k in ("failed_days", "missing_days", "unverified_days")):
+                notes[key].add("거래 수집 구간 확인 필요")
+            if profile.get("broker") == "kis" and isinstance(key, str):
+                notes[key].add("한투 입출금·환전·결제 명세 대조 필요")
+            notes[key].add("차이 원인 미확정 · 증권사 거래내역 대조 필요")
+        return dict(opening=ledger.decimal(opening), expected=ledger.decimal(expected),
+                    observed=ledger.decimal(observed), difference=ledger.decimal(delta),
+                    state="unknown" if delta is None else "mismatch" if delta else "equal",
+                    changes={k: str(v) for k, v in flows[key].items()}, notes=sorted(notes[key]))
 
     return {
         "status": "provisional", "baseline": baseline.isoformat(), "observed_at": cutoff.isoformat(),
-        "excluded": dict(issues),
-        "positions": [dict(currency=c, symbol=s, **difference(None if (c, s) in unknown_positions else holdings[c, s], actual[c, s]))
+        "excluded": dict(issues), "activity": dict(+activity),
+        "positions": [dict(currency=c, symbol=s, **difference((c, s), initial_holdings.get((c, s), Decimal(0)), None if (c, s) in unknown_positions else holdings[c, s], actual[c, s]))
                       for c, s in sorted(holdings.keys() | actual.keys() | unknown_positions)],
-        "cash": {c: difference(cash.get(c), Decimal(data["amount"])
+        "cash": {c: difference(c, initial_cash.get(c), cash.get(c), Decimal(data["amount"])
                                if data.get("status") == "reported" and data.get("amount") is not None else None)
                  for c, data in snapshot["cash"].items()},
     }

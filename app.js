@@ -212,9 +212,25 @@ async function ledgerAction(action) {
     status('txStatus',value.rows.length+'건 · 검증 대기');
     if(value.result) {
       const r=value.result;
-      const lines=['잠정 검산 · '+r.observed_at,'예상 / 증권사 / 차이'];
-      for(const [key,v] of [...Object.entries(r.cash),...r.positions.map(p=>[p.symbol+' '+p.currency,p])])
-        lines.push(key+'  '+[v.expected,v.observed,v.difference].map(x=>x==null?'미확인':shown(x)).join(' / '));
+      const labels={BUY:'매수',SELL:'매도',DEPOSIT:'입금',WITHDRAWAL:'출금',
+        EXCHANGE_IN:'환전 입금',EXCHANGE_OUT:'환전 출금',TRANSFER_IN:'이체 입금',TRANSFER_OUT:'이체 출금',
+        DIVIDEND:'배당',INTEREST:'이자',FEE:'수수료',TAX:'세금'};
+      const activity=Object.entries(r.activity).map(([kind,n])=>[
+        labels[kind]||kind,n+'건'].join(' ')).join(' · ');
+      const lines=['잠정 검산 · '+r.observed_at,activity?'기준 이후 관측 · '+activity:'기준 이후 새로 관측된 거래 없음',
+        '기초 / 예상 / 증권사 / 차이(예상 − 증권사)'];
+      const checks=[...Object.entries(r.cash),...r.positions.map(p=>[p.symbol+' '+p.currency,p])];
+      const order={mismatch:0,unknown:1,equal:2};
+      checks.sort((a,b)=>order[a[1].state]-order[b[1].state]);
+      for(const [key,v] of checks) {
+        const state={mismatch:'불일치',unknown:'미확인',equal:'차이 없음'}[v.state];
+        lines.push('',state+' · '+key+'  '+[v.opening,v.expected,v.observed,v.difference]
+          .map(x=>x==null?'미확인':shown(x)).join(' / '));
+        const changes=Object.entries(v.changes).map(([k,n])=>(labels[k]||k)+' '+n);
+        if(changes.length) lines.push('  반영 · '+changes.join(' · '));
+        for(const note of v.notes) lines.push('  '+note);
+      }
+      lines.push('');
       const reasons={
         opening_activity_changed:'기준 시점 거래 변경',cash_unavailable:'예수금 미제공 통화',
         missing_days:'수집 누락 일수',failed_days:'수집 실패 일수',unverified_days:'수집 기준 시각 미충족 일수',

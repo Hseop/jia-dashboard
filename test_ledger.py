@@ -279,3 +279,54 @@ class LedgerTests(unittest.TestCase):
                         cash={"KRW": dict(amount="110",status="reported")})
         result = compare(self.db, {"id":"test"}, at, observed)
         self.assertEqual(result["cash"]["KRW"]["expected"], "110")
+
+    def test_movements_and_unexplained_difference(self):
+        from ledger_reconcile import compare
+        at = "2026-01-01T10:00:00+09:00"
+        with self.db:
+            self.db.execute("INSERT INTO baseline VALUES('test',?,0)", (at,))
+            self.db.execute("INSERT INTO api_opening VALUES('test',?,'{}')", (at,))
+            for currency, value in (("KRW","2000"),("USD","0")):
+                self.db.execute("INSERT INTO opening_cash_at VALUES('test',?,?,?)", (at,currency,value))
+        self.record("toss", [dict(transactionType=kind, currency=currency, settled=True,
+                                  netAmount=amount, settlementDate="2026-01-02")
+                             for kind,currency,amount in [
+                                 ("DEPOSIT","KRW","200"),("WITHDRAWAL","KRW","100"),
+                                 ("EXCHANGE_OUT","KRW","1400"),("EXCHANGE_IN","USD","1")]])
+        self.record("csv", [dict(day="2026-01-03", kind=kind, quantity=qty, amount=amount,
+                                 symbol="XYZ", currency="KRW")
+                            for kind,qty,amount in [("BUY","5","-50"),("SELL","2","20")]])
+        snap = dict(as_of="2026-01-04T12:00:00+09:00",
+                    positions=[dict(symbol="XYZ", currency="KRW", quantity="3")],
+                    cash={"KRW": dict(status="reported", amount="669"),
+                          "USD": dict(status="reported", amount="1")})
+        r = compare(self.db, {"id":"test"}, at, snap)
+        self.assertEqual(r["positions"][0]["changes"], {"BUY":"5","SELL":"-2"})
+        self.assertEqual(r["positions"][0]["state"], "equal")
+        self.assertEqual(r["cash"]["KRW"]["difference"], "1")
+        self.assertEqual(r["cash"]["KRW"]["state"], "mismatch")
+        self.assertTrue(any("원인 미확정" in note for note in r["cash"]["KRW"]["notes"]))
+        self.assertEqual(r["cash"]["USD"]["state"], "equal")
+        self.assertEqual(r["cash"]["KRW"]["changes"]["EXCHANGE_OUT"], "-1400")
+
+    def test_same_day_settlement_cutoff_and_pending(self):
+        from ledger_reconcile import compare
+        at = "2026-01-01T10:00:00+09:00"
+        with self.db:
+            self.db.execute("INSERT INTO baseline VALUES('test',?,0)", (at,))
+            self.db.execute("INSERT INTO api_opening VALUES('test',?,'{}')", (at,))
+            self.db.execute("INSERT INTO opening_cash_at VALUES('test',?,'KRW','100')", (at,))
+        trade = dict(transactionType="BUY", quantity="1", currency="KRW", symbol="XYZ",
+                     netAmount="11", settlementDate="2026-01-01", settled=True)
+        self.record("toss", [dict(trade, transactionTime=f"2026-01-01T{hour}:00:00+09:00")
+                             for hour in ("09","11","13")])
+        snap = dict(as_of="2026-01-01T12:00:00+09:00", positions=[],
+                    cash={"KRW":dict(status="reported", amount="89")})
+        result = compare(self.db, {"id":"test"}, at, snap)
+        self.assertEqual(result["activity"], {"BUY":1})
+        self.assertEqual(result["cash"]["KRW"]["expected"], "89")
+        self.assertEqual(result["positions"][0]["state"], "unknown")
+        self.record("toss_pending", [dict(trade, settled=False, settlementDate="2026-01-03")])
+        result = compare(self.db, {"id":"test"}, at, snap)
+        self.assertEqual(result["cash"]["KRW"]["expected"], "89")
+        self.assertEqual(result["excluded"]["pending_or_canceled"], 1)
