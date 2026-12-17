@@ -16,6 +16,16 @@ def exposure(data):
     values = defaultdict(D)
     slices = []
     excluded = 0
+    profit = D(0)
+    profit_count = 0
+    cash_values = []
+    for account in data.get("accounts",[]):
+        if account.get("stale"):
+            continue
+        for currency,item in account.get("cash",{}).items():
+            rate = rates.get(currency)
+            if rate and item.get("status") in ("entered","reported") and item.get("amount") is not None:
+                cash_values.append(D(item["amount"])*rate)
     for p in data["positions"]:
         rate = rates.get(p["currency"])
         if p.get("stale") or p.get("balance_status") == "needs_confirmation" or p["market_value"] is None or not rate:
@@ -23,6 +33,9 @@ def exposure(data):
             continue
         value = D(p["market_value"])*rate
         values[p["currency"], p["symbol"]] += value
+        if p.get("unrealized_pl") is not None:
+            profit += D(p["unrealized_pl"])*rate
+            profit_count += 1
         slices.append(dict(profile=p.get("profile_id"),symbol=p["symbol"],currency=p["currency"],value=str(value)))
     total = sum(values.values(), D(0))
     usd = sum((v for (c,_),v in values.items() if c=="USD"), D(0))
@@ -32,7 +45,12 @@ def exposure(data):
     cash = None
     if nav and rates["USD"] and None not in totals["cash"].values():
         cash = float((D(totals["cash"]["KRW"])+D(totals["cash"]["USD"])*rates["USD"])/nav)
-    return dict(slices=slices, ranked=ranked, excluded=excluded, usd_share=float(usd/total) if total else None,
+    known_cash = sum(cash_values,D(0)) if cash_values else None
+    subtotal = total+known_cash if known_cash is not None and ranked else None
+    return dict(known_cash=str(known_cash) if known_cash is not None else None,
+                subtotal=str(subtotal) if subtotal is not None else None,
+                profit=str(profit) if profit_count else None, profit_count=profit_count,
+                slices=slices, ranked=ranked, excluded=excluded, usd_share=float(usd/total) if total else None,
                 stock=str(total) if ranked else None, usd=str(usd) if ranked else None, cash=cash)
 
 

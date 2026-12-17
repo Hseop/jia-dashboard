@@ -21,6 +21,9 @@ def storage(home):
             day TEXT PRIMARY KEY, prior TEXT, flow TEXT NOT NULL)""")
         db.execute("""CREATE TRIGGER IF NOT EXISTS invalidate AFTER DELETE ON valuation
             BEGIN DELETE FROM flows WHERE day=OLD.day OR prior=OLD.day; END""")
+        db.execute("CREATE TABLE IF NOT EXISTS observed_stock(day TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        db.execute("""CREATE TRIGGER IF NOT EXISTS remove_observed AFTER DELETE ON valuation
+            BEGIN DELETE FROM observed_stock WHERE day=OLD.day; END""")
         yield db
 
 
@@ -43,15 +46,23 @@ def record(home, data):
         return False
     nav = totals["equity_krw"] if totals["status"] == "calculated" else None
     stocks = totals["observed_securities_krw"]
+    partial = None
+    if stocks is None and data.get("positions") and totals["fx_rate"]:
+        from monitor import exposure
+        scope = exposure(data)
+        if not scope["excluded"]:
+            partial = scope["stock"]
     detail = {a["profile_id"]: {k:a.get(k) for k in ("as_of","cash","securities","positions","status")} for a in accounts}
     with storage(home) as db:
         db.execute("BEGIN IMMEDIATE")
-        old = db.execute("SELECT at,nav,stocks FROM valuation WHERE day=?", (day,)).fetchone()
-        if old and (old[0] >= at or (old[1] is not None and nav is None) or (old[2] is not None and stocks is None)):
+        old = db.execute("SELECT at,nav,COALESCE(stocks,value) FROM valuation LEFT JOIN observed_stock USING(day) WHERE day=?", (day,)).fetchone()
+        if old and (old[0] >= at or (old[1] is not None and nav is None) or (old[2] is not None and stocks is None and partial is None)):
             return False
         db.execute("DELETE FROM valuation WHERE day=?", (day,))
         db.execute("INSERT INTO valuation VALUES(?,?,?,?,?,?)",
                    (day, at, nav, stocks, totals["fx_rate"], json.dumps(detail)))
+        if partial is not None:
+            db.execute("INSERT INTO observed_stock VALUES(?,?)",(day,partial))
         db.execute("DELETE FROM member WHERE day=?", (day,))
         db.executemany("INSERT INTO member VALUES(?,?)", [(pid,day) for pid in ids])
     return True
@@ -60,7 +71,7 @@ def record(home, data):
 def history(home):
     with storage(home) as db:
         db.row_factory = sqlite3.Row
-        return [dict(row) for row in db.execute("SELECT day,at,nav,stocks,fx,flow FROM valuation LEFT JOIN flows USING(day) ORDER BY day")]
+        return [dict(row) for row in db.execute("SELECT day,at,nav,stocks,fx,flow,value AS partial_stock FROM valuation LEFT JOIN flows USING(day) LEFT JOIN observed_stock USING(day) ORDER BY day")]
 
 
 def attest(home, data):

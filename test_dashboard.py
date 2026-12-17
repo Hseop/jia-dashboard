@@ -140,3 +140,39 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(result["overlap"]["A"]["USD ETF"],"-10.0")
         with self.assertRaises(ValueError):
             monitor.validate_basket(dict(item,basket={"A":"0.9"}))
+
+    def test_partial_snapshot_marked_and_not_counted_as_nav(self):
+        cash = dict(USD=dict(amount="5",status="entered"),KRW=dict(amount=None,status="unavailable"))
+        data=dict(as_of="2021-02-03T01:00:00Z",errors=[],accounts=[dict(profile_id="demo",cash=cash)],
+                  positions=[dict(symbol="US",currency="USD",market_value="10",unrealized_pl="-2"),
+                             dict(symbol="KR",currency="KRW",market_value="200",unrealized_pl="100")],
+                  totals=dict(status="partial",equity_krw=None,observed_securities_krw=None,fx_rate="1000"))
+        risk=monitor.exposure(data)
+        self.assertEqual((risk["stock"],risk["known_cash"],risk["subtotal"],risk["profit"]),
+                         ("10200","5000","15200","-1900"))
+        self.assertIsNone(risk["cash"])
+        self.assertTrue(daily.record(self.home,data))
+        row=daily.history(self.home)[0]
+        self.assertEqual((row["nav"],row["stocks"],row["partial_stock"]),(None,None,"10200"))
+        data["positions"][1]["market_value"]=None
+        data["as_of"]="2021-02-03T02:00:00Z"
+        self.assertFalse(daily.record(self.home,data))
+        daily.purge(self.home,"demo")
+        with daily.storage(self.home) as db:
+            self.assertFalse(db.execute("SELECT 1 FROM observed_stock").fetchone())
+
+    def test_stale_cash_and_buying_power_excluded(self):
+        data=dict(positions=[],totals=dict(fx_rate=None,equity_krw=None),accounts=[
+            dict(stale=True,cash=dict(KRW=dict(status="reported",amount="200"))),
+            dict(cash=dict(KRW=dict(status="needs_confirmation",amount="100"),
+                           USD=dict(status="entered",amount="20")),buying_power=dict(KRW=dict(amount="500")))])
+        self.assertIsNone(monitor.exposure(data)["known_cash"])
+        data["accounts"][1]["cash"]["KRW"]=dict(status="reported",amount="0")
+        self.assertEqual(monitor.exposure(data)["known_cash"],"0")
+
+    def test_domestic_name_bytes_and_leading_zero(self):
+        import domestic, io, zipfile
+        buf=io.BytesIO()
+        with zipfile.ZipFile(buf,"w") as z:
+            z.writestr("kospi_code.mst",b"000001   KR0000000000"+"테스트".encode("cp949").ljust(40)+b"other fields")
+        self.assertEqual(domestic.parse_master(buf.getvalue(),"kospi"),{"000001":"테스트"})

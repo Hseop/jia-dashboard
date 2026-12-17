@@ -53,6 +53,13 @@ def connect():
     db.execute("CREATE TABLE IF NOT EXISTS account_snapshots (profile_id TEXT PRIMARY KEY REFERENCES profiles(id), as_of TEXT NOT NULL, data_json TEXT NOT NULL)")
     db.execute("CREATE TABLE IF NOT EXISTS manual_cash (profile_id TEXT NOT NULL REFERENCES profiles(id), currency TEXT NOT NULL CHECK(currency IN ('KRW','USD')), amount TEXT NOT NULL, as_of TEXT NOT NULL, PRIMARY KEY(profile_id,currency))")
     db.execute("CREATE TABLE IF NOT EXISTS manual_holdings (profile_id TEXT NOT NULL REFERENCES profiles(id), symbol TEXT NOT NULL, currency TEXT NOT NULL CHECK(currency IN ('KRW','USD')), quantity TEXT NOT NULL, average_price TEXT NOT NULL, as_of TEXT NOT NULL, PRIMARY KEY(profile_id,symbol,currency))")
+    db.execute("""CREATE TABLE IF NOT EXISTS esop_lots (
+        profile_id TEXT, symbol TEXT, deposited TEXT, maturity TEXT,
+        quantity INTEGER, restricted INTEGER, unit_cost INTEGER, taxable INTEGER,
+        PRIMARY KEY(profile_id,symbol,deposited))""")
+    db.execute("""CREATE TRIGGER IF NOT EXISTS clear_esop AFTER DELETE ON manual_holdings
+        WHEN OLD.currency='KRW' BEGIN
+        DELETE FROM esop_lots WHERE profile_id=OLD.profile_id AND symbol=OLD.symbol; END""")
     db.execute("CREATE TABLE IF NOT EXISTS manual_confirmed (profile_id TEXT PRIMARY KEY REFERENCES profiles(id), as_of TEXT NOT NULL)")
     db.execute("CREATE TABLE IF NOT EXISTS broker_app_checks (profile_id TEXT NOT NULL REFERENCES profiles(id), metric TEXT NOT NULL CHECK(metric IN ('securities','account_total')), currency TEXT NOT NULL CHECK(currency IN ('KRW','USD')), amount TEXT NOT NULL, as_of TEXT NOT NULL, PRIMARY KEY(profile_id,metric,currency))")
     db.commit()
@@ -78,6 +85,7 @@ def all_profiles():
         except LabError: account = ""
         row["account_masked"] = "••••" + account[-4:] if account else "미입력/자동 선택"
         row["last_checked_at"] = latest.get(row["id"])
+        if row["broker"] == "esop" and not account: row["account_masked"] = "번호 없음"
         if row["mode"] == "manual": row["connection_state"] = "수동 입력"
         elif not row["authorized"]: row["connection_state"] = "명의자 권한 확인 대기"
         else:
@@ -92,11 +100,11 @@ def add_profile(data):
     owner_label = str(data.get("owner_label", "")).strip()
     selected_broker = data.get("broker")
     broker = "toss" if selected_broker == "toss_ria" else selected_broker
-    mode = "manual" if selected_broker in ("toss_ria", "samsung") else "api"
+    mode = "manual" if selected_broker in ("toss_ria", "samsung", "esop") else "api"
     account_type = "RIA" if selected_broker == "toss_ria" else ""
     relation = data.get("relation")
     environment = data.get("environment", "real")
-    if not label or len(label) > 50 or len(owner_label) > 50 or broker not in ("toss", "kis", "samsung") or relation not in ("self", "family") or relation == "family" and not owner_label:
+    if not label or len(label) > 50 or len(owner_label) > 50 or broker not in ("toss", "kis", "samsung", "esop") or relation not in ("self", "family") or relation == "family" and not owner_label:
         raise LabError("프로필 이름, 증권사, 명의자 구분을 확인하세요")
     if environment not in (("real", "paper") if broker == "kis" else ("real",)):
         raise LabError("투자 환경이 올바르지 않습니다")
@@ -109,13 +117,13 @@ def add_profile(data):
         raise LabError("API 키와 시크릿을 함께 입력하세요")
     if mode == "manual" and (key or password):
         raise LabError("수동 계좌에는 API 키를 입력하지 마세요")
-    if mode == "manual" and not account:
+    if mode == "manual" and broker != "esop" and not account:
         raise LabError("수동 계좌번호를 입력하세요")
     if broker == "kis" and account and not re.fullmatch(r"\d{8}-\d{2}", account):
         raise LabError("한국투자증권 계좌는 8자리-2자리로 입력하세요")
     if broker == "toss" and mode == "api" and account and not account.isdigit():
         raise LabError("토스증권 계좌에는 accountSeq 숫자를 입력하세요")
-    if mode == "manual" and not re.fullmatch(r"[0-9-]{4,32}", account):
+    if mode == "manual" and account and not re.fullmatch(r"[0-9-]{4,32}", account):
         raise LabError("수동 계좌번호는 숫자와 하이픈만 입력하세요")
     if account:
         for existing in all_profiles():
@@ -132,6 +140,10 @@ def add_profile(data):
                 keychain("set", profile_id, field, value)
                 stored.append(field)
         with connect() as db:
+            if broker == "esop":
+                db.execute("BEGIN IMMEDIATE")
+                if db.execute("SELECT 1 FROM profiles WHERE broker='esop' AND label=?", (label,)).fetchone():
+                    raise LabError("이미 등록된 우리사주 프로필입니다")
             db.execute("INSERT INTO profiles (id,label,broker,relation,authorized,environment,mode,account_type,owner_label) VALUES (?,?,?,?,?,?,?,?,?)", (profile_id, label, broker, relation, int(authorized), environment, mode, account_type, owner_label))
             db.commit()
     except Exception:
@@ -315,21 +327,63 @@ def save_manual_cash(data):
     return {"state": "saved_local"}
 
 
+def esop_lots(raw, at):
+    rows = []
+    dates = set()
+    cutoff = dt.datetime.fromisoformat(at).astimezone(dt.timezone(dt.timedelta(hours=9))).date()
+    try:
+        for line in raw.strip().splitlines():
+            day, maturity, *numbers = [v.strip() for v in line.split(",")]
+            if not dt.date.fromisoformat(day) <= cutoff or dt.date.fromisoformat(maturity) < dt.date.fromisoformat(day) or day in dates:
+                raise ValueError
+            if not all(re.fullmatch(r"[0-9]{1,9}", n) for n in numbers):
+                raise ValueError
+            qty, restricted, cost, taxable = map(int, numbers)
+            if not qty or max(restricted,taxable)>qty:
+                raise ValueError
+            dates.add(day)
+            rows.append((day,maturity,qty,restricted,cost,taxable))
+        if sum(q*c for _,_,q,_,c,_ in rows) >= 10**18:
+            raise ValueError
+    except ValueError:
+        raise LabError("우리사주 예탁일 중복, 날짜와 수량·단가를 확인하세요") from None
+    return rows
+
+
 def save_manual_holding(data):
     profile_id = str(data.get("profile_id", ""))
     symbol = str(data.get("symbol", "")).strip().upper()
     currency = data.get("currency")
     if not re.fullmatch(r"[A-Z0-9.\-]{1,16}", symbol) or currency not in ("KRW", "USD"):
         raise LabError("종목코드·통화를 확인하세요")
-    quantity = _nonnegative_amount(data.get("quantity", ""))
-    if amount(quantity) <= 0: raise LabError("수량은 0보다 커야 합니다")
-    average_price = _nonnegative_amount(data.get("average_price", ""))
     at = _client_as_of(data.get("as_of"))
+    lots = esop_lots(data.get("lots",""),at)
+    if lots:
+        count = sum(row[2] for row in lots)
+        cost = sum(row[2]*row[4] for row in lots)
+        quantity = str(count)
+        average_price = text(round(Decimal(cost)/count,8))
+    else:
+        quantity = _nonnegative_amount(data.get("quantity", ""))
+        if amount(quantity) <= 0: raise LabError("수량은 0보다 커야 합니다")
+        average_price = _nonnegative_amount(data.get("average_price", ""))
     with connect() as db:
-        profile = db.execute("SELECT mode FROM profiles WHERE id=?", (profile_id,)).fetchone()
+        db.execute("BEGIN IMMEDIATE")
+        profile = db.execute("SELECT mode,broker FROM profiles WHERE id=?", (profile_id,)).fetchone()
         if not profile or profile["mode"] != "manual": raise LabError("수동 계좌만 보유종목을 직접 입력할 수 있습니다")
         if db.execute("SELECT 1 FROM manual_trades WHERE profile_id=? LIMIT 1", (profile_id,)).fetchone():
             raise LabError("이 계좌는 매매내역 방식입니다. 직접 잔고와 혼합할 수 없습니다")
+        if lots:
+            if profile["broker"] != "esop" or currency != "KRW":
+                raise LabError("우리사주 원화 계좌에만 예탁 내역을 등록할 수 있습니다")
+            db.execute("DELETE FROM esop_lots WHERE profile_id=? AND symbol=?", (profile_id,symbol))
+            db.executemany("INSERT INTO esop_lots VALUES(?,?,?,?,?,?,?,?)",
+                           [(profile_id,symbol,*row) for row in lots])
+        elif currency == "KRW":
+            old = db.execute("SELECT quantity,average_price FROM manual_holdings WHERE profile_id=? AND symbol=? AND currency=?", (profile_id,symbol,currency)).fetchone()
+            if old and (amount(old[0]),amount(old[1])) != (amount(quantity),amount(average_price)):
+                if db.execute("SELECT 1 FROM esop_lots WHERE profile_id=? AND symbol=?", (profile_id,symbol)).fetchone():
+                    raise LabError("예탁 내역과 다른 수량·단가입니다. 예탁 내역을 먼저 갱신하세요")
         db.execute("INSERT INTO manual_holdings VALUES (?,?,?,?,?,?) ON CONFLICT(profile_id,symbol,currency) DO UPDATE SET quantity=excluded.quantity,average_price=excluded.average_price,as_of=excluded.as_of",
                    (profile_id, symbol, currency, quantity, average_price, at))
         db.execute("DELETE FROM manual_confirmed WHERE profile_id=?", (profile_id,))
@@ -365,6 +419,11 @@ def confirm_manual_account(data):
 def all_manual_holdings():
     with connect() as db:
         holdings = [dict(row) for row in db.execute("SELECT * FROM manual_holdings ORDER BY profile_id,currency,symbol")]
+        lots = {}
+        for lot in db.execute("SELECT * FROM esop_lots ORDER BY deposited"):
+            lots.setdefault((lot["profile_id"],lot["symbol"],"KRW"),[]).append(dict(lot))
+        for row in holdings:
+            row["lots"] = lots.get((row["profile_id"],row["symbol"],row["currency"]),[])
         confirmed = {row["profile_id"]: row["as_of"] for row in db.execute("SELECT * FROM manual_confirmed")}
     return {"holdings": holdings, "confirmed": confirmed}
 
@@ -535,13 +594,15 @@ def portfolio_data():
     positions = manual_positions(trades)
     with connect() as db:
         holding_rows = [dict(row) for row in db.execute("SELECT * FROM manual_holdings")]
+        lot_cost = {(pid,symbol,"KRW"): Decimal(cost) for pid,symbol,cost in db.execute(
+            "SELECT profile_id,symbol,sum(quantity*unit_cost) FROM esop_lots GROUP BY profile_id,symbol")}
         cash_rows_all = [dict(row) for row in db.execute("SELECT * FROM manual_cash")]
         manual_confirmed = {row[0]: row[1] for row in db.execute("SELECT profile_id,as_of FROM manual_confirmed")}
     for row in holding_rows:
         quantity, average = amount(row["quantity"]), amount(row["average_price"])
         positions.append({"profile_id": row["profile_id"], "symbol": row["symbol"], "currency": row["currency"],
                           "quantity": row["quantity"], "average_price": row["average_price"],
-                          "cost": text(quantity * average), "market_value": None, "last_price": None,
+                          "cost": text(lot_cost.get((row["profile_id"],row["symbol"],row["currency"]), quantity * average)), "market_value": None, "last_price": None,
                           "source": "manual", "input_as_of": row["as_of"]})
     cash_by_profile = {}
     for row in cash_rows_all:
@@ -749,6 +810,9 @@ class Handler(BaseHTTPRequestHandler):
                     raise LabError("기준 시각, 잔고 또는 CSV 형식과 중복을 확인하세요") from None
                 finally:
                     gate.release()
+            elif self.path == "/api/domestic-names":
+                import domestic
+                result = domestic.names(HOME)
             elif self.path == "/api/macro":
                 import macro
                 result = macro.observations()

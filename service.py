@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 LABEL = "local.jia.dashboard"
 DOMAIN = "gui/"+str(os.getuid())
@@ -13,7 +14,7 @@ PLIST = Path.home()/"Library"/"LaunchAgents"/(LABEL+".plist")
 ROOT = Path(__file__).resolve().parent
 FILES = ("accounting.py api_probe.py app.py collector.py daily.py keychain.py lab.py ledger.py "
          "ledger_audit.py ledger_history.py ledger_reconcile.py ledger_snapshot.py ledger_web.py "
-         "macro.py monitor.py p1_probe.py performance.py portfolio.py statement_close.py statement_csv.py "
+         "domestic.py macro.py monitor.py p1_probe.py performance.py portfolio.py statement_close.py statement_csv.py "
          "app.js index.html").split()
 
 
@@ -24,6 +25,8 @@ def launch(*args, check=True):
 def stop():
     if not launch("print",DOMAIN+"/"+LABEL,check=False):
         launch("bootout",DOMAIN+"/"+LABEL)
+        # bootout can return before launchd has released the service label.
+        time.sleep(2)
 
 
 def install():

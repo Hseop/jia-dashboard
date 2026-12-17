@@ -36,6 +36,24 @@ class PortfolioIntegrationTests(unittest.TestCase):
     def manual(self, label, account):
         return app.add_profile({"label": label, "owner_label": label, "relation": "family", "broker": "samsung", "environment": "real", "account": account})["id"]
 
+    def test_esop_lots(self):
+        profile = dict(label="demo",broker="esop",relation="self")
+        pid = app.add_profile(profile)["id"]
+        with self.assertRaises(LabError):
+            app.add_profile(profile)
+        row = dict(profile_id=pid,symbol="DEMO",currency="KRW",as_of=app.received_at(),
+                   lots="2020-01-01,2021-01-01,2,2,100,1\n2022-01-01,2023-01-01,1,1,200,0")
+        app.save_manual_holding(row)
+        saved = app.all_manual_holdings()["holdings"][0]
+        self.assertEqual((saved["quantity"],saved["average_price"]),("3","133.33333333"))
+        self.assertEqual(len(saved["lots"]),2)
+        self.assertEqual(app.portfolio_data()["positions"][0]["cost"],"400")
+        with self.assertRaises(LabError):
+            app.save_manual_holding(dict(row,lots=row["lots"]+"\n"+row["lots"]))
+        app.delete_manual_holding(row)
+        with app.connect() as db:
+            self.assertFalse(db.execute("SELECT 1 FROM esop_lots").fetchone())
+
     def test_manual_holdings_are_account_scoped_and_survive_restart(self):
         first, second = self.manual("one", "1111"), self.manual("two", "2222")
         at = "2026-01-01T12:00:00+09:00"
