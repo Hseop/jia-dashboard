@@ -15,6 +15,11 @@ gate = Lock()
 
 
 def guard_identity(profile):
+    import daily
+    if (app.HOME / "history.sqlite3").exists():
+        with daily.storage(app.HOME) as history:
+            if history.execute("SELECT 1 FROM member WHERE profile=?", (profile,)).fetchone():
+                raise app.LabError("일별 기록이 있는 계좌는 새 프로필로 등록하세요")
     with closing(ledger.connect()) as db:
         for table in ("batch", "opening", "opening_cash_at", "opening_position", "baseline"):
             if db.execute(f"SELECT 1 FROM {table} WHERE profile=?", (profile,)).fetchone():
@@ -39,6 +44,7 @@ def save(db, pid, data):
                 raise ValueError
             db.execute("INSERT OR REPLACE INTO opening_cash_at VALUES(?,?,?,?)",
                        (pid, at.isoformat(), currency, amount))
+        ledger.invalidate_manual(db,pid)
         db.execute("DELETE FROM opening_position WHERE profile=? AND at=?", (pid, at.isoformat()))
         for item in positions:
             symbol, currency = item["symbol"].strip().upper(), item["currency"]
@@ -82,6 +88,8 @@ def execution_rows(profile, start, end):
 
 def display_row(row):
     values = {k: row[k] for k in ("kind","symbol","quantity","currency","amount","state","source")}
+    if row.get("confirmed_at"):
+        values["state"] = "명세서 대조 완료"
     toss = row["source"] in ("toss", "toss_pending")
     values["duplicate"] = row.get("reason") == "duplicate_candidate"
     values["repeated"] = row.get("reason") == "reproduced"
@@ -100,6 +108,10 @@ def handle(data):
         start, end = (date.fromisoformat(data[k]) if data.get(k) else None for k in ("start", "end"))
         if start and end and start > end:
             raise app.LabError("조회 기간을 확인하세요")
+        statement = None
+        if action in ("preview","approve"):
+            from statement_close import verify
+            statement = verify(db,profile,start,end,data["proof"] or "invalid" if action=="approve" else None)
         if action == "snapshot":
             ledger_snapshot.capture(db, profile)
         elif action == "csv":
@@ -137,5 +149,5 @@ def handle(data):
             rows = [display_row(row) for row in current
                     if (not start or (row["day"] and row["day"] >= str(start)))
                     and (not end or (row["day"] and row["day"] <= str(end)))]
-        return dict(rows=rows, baseline=baseline[0] if baseline else None, result=result, overview=overview,
+        return dict(rows=rows, statement=statement, baseline=baseline[0] if baseline else None, result=result, overview=overview,
                     automatic=automatic, unknown=unknown)

@@ -150,12 +150,22 @@ def purge_profile(profile):
             db.execute(f"DELETE FROM {table} WHERE profile=?", (profile,))
 
 
+def invalidate_manual(db, profile):
+    # Any later statement or changed checkpoint may invalidate prior evidence.
+    ids = """SELECT id FROM confirmed JOIN collected USING(id)
+             WHERE batch IN (SELECT id FROM batch WHERE profile=?)"""
+    db.execute("INSERT OR REPLACE INTO review SELECT id,'reconcile' FROM confirmed WHERE id IN ("+ids+")",(profile,))
+    db.execute("DELETE FROM confirmed WHERE id IN ("+ids+")",(profile,))
+
+
 def record(db, profile, source, start, end, pages, status, digest=None):
     with db:
         db.execute("BEGIN IMMEDIATE")
         if db.execute("SELECT 1 FROM retired_profile WHERE digest=?",
                       (sha256(profile.encode()).hexdigest(),)).fetchone():
             raise ValueError("삭제된 계좌입니다")
+        if source in ("csv","manual"):
+            invalidate_manual(db,profile)
         prior = db.execute("""SELECT id FROM batch WHERE profile=? AND source=? AND start=?
             AND end=? AND status='complete' ORDER BY id DESC LIMIT 1""",
                            (profile, source, start, end)).fetchone() if source in ("kis", "toss", "toss_pending") else None
@@ -286,7 +296,11 @@ def entries(db, profiles, args):
                   AND COALESCE(n.day,b.start) BETWEEN newer.start AND newer.end))
                   AND (b.source!='toss_pending' OR b.id=(SELECT max(id) FROM batch
                        WHERE profile=b.profile AND source=b.source AND status='complete'))"""
-    for row in db.execute(sql + " ORDER BY n.day DESC,n.id DESC"):
+    params = ()
+    if args.profile:
+        sql += " AND b.profile=?"
+        params = (args.profile,)
+    for row in db.execute(sql + " ORDER BY n.day DESC,n.id DESC",params):
         row = dict(row)
         profile = profiles.get(row["profile"])
         if profile is None:
@@ -387,6 +401,7 @@ def main():
                 quantity, cost = decimal(args.quantity), decimal(args.cost)
                 if quantity is None or cost is None or min(Decimal(quantity), Decimal(cost)) < 0:
                     raise ValueError("수량 또는 취득원가 오류")
+                invalidate_manual(db,args.profile)
                 db.execute("INSERT OR REPLACE INTO opening_position VALUES(?,?,?,?,?,?)",
                            (args.profile, timestamp(args.at).isoformat(), args.currency,
                             args.symbol, quantity, cost))
@@ -396,6 +411,7 @@ def main():
                       datetime.combine(date.fromisoformat(args.day), datetime.min.time(), KST))
                 if decimal(args.amount) is None or args.currency not in ("KRW", "USD"):
                     raise ValueError("기초잔고 통화 또는 금액 오류")
+                invalidate_manual(db,args.profile)
                 db.execute("INSERT OR REPLACE INTO opening_cash_at VALUES(?,?,?,?)",
                            (args.profile, at.isoformat(), args.currency, decimal(args.amount)))
         return 0

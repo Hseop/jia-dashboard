@@ -1,0 +1,83 @@
+"""Local KST valuation history. Never infer flows from changes in NAV."""
+from contextlib import contextmanager, closing
+from datetime import datetime, timezone, timedelta
+import json
+import sqlite3
+
+KST = timezone(timedelta(hours=9))
+
+
+@contextmanager
+def storage(home):
+    path = home / "history.sqlite3"
+    with closing(sqlite3.connect(path)) as db, db:
+        path.chmod(0o600)
+        db.execute("PRAGMA secure_delete=ON")
+        db.execute("""CREATE TABLE IF NOT EXISTS valuation(
+            day TEXT PRIMARY KEY, at TEXT, nav TEXT, stocks TEXT, fx TEXT, detail TEXT)""")
+        db.execute("""CREATE TABLE IF NOT EXISTS member(
+            profile TEXT, day TEXT, PRIMARY KEY(profile,day))""")
+        db.execute("""CREATE TABLE IF NOT EXISTS flows(
+            day TEXT PRIMARY KEY, prior TEXT, flow TEXT NOT NULL)""")
+        db.execute("""CREATE TRIGGER IF NOT EXISTS invalidate AFTER DELETE ON valuation
+            BEGIN DELETE FROM flows WHERE day=OLD.day OR prior=OLD.day; END""")
+        yield db
+
+
+def purge(home, pid):
+    if not (home / "history.sqlite3").exists():
+        return
+    with storage(home) as db:
+        db.execute("DELETE FROM valuation WHERE day IN (SELECT day FROM member WHERE profile=?)", (pid,))
+        db.execute("DELETE FROM member WHERE day NOT IN (SELECT day FROM valuation)")
+
+
+def record(home, data):
+    at, totals = data["as_of"], data["totals"]
+    day = datetime.fromisoformat(at.replace("Z","+00:00")).astimezone(KST).date().isoformat()
+    accounts = data["accounts"]
+    if not accounts or any(a.get("stale") for a in accounts):
+        return False
+    ids = {a["profile_id"] for a in accounts}
+    if any(e["profile_id"] and e["profile_id"] not in ids for e in data["errors"]):
+        return False
+    nav = totals["equity_krw"] if totals["status"] == "calculated" else None
+    stocks = totals["observed_securities_krw"]
+    detail = {a["profile_id"]: {k:a.get(k) for k in ("as_of","cash","securities","positions","status")} for a in accounts}
+    with storage(home) as db:
+        db.execute("BEGIN IMMEDIATE")
+        old = db.execute("SELECT at,nav,stocks FROM valuation WHERE day=?", (day,)).fetchone()
+        if old and (old[0] >= at or (old[1] is not None and nav is None) or (old[2] is not None and stocks is None)):
+            return False
+        db.execute("DELETE FROM valuation WHERE day=?", (day,))
+        db.execute("INSERT INTO valuation VALUES(?,?,?,?,?,?)",
+                   (day, at, nav, stocks, totals["fx_rate"], json.dumps(detail)))
+        db.execute("DELETE FROM member WHERE day=?", (day,))
+        db.executemany("INSERT INTO member VALUES(?,?)", [(pid,day) for pid in ids])
+    return True
+
+
+def history(home):
+    with storage(home) as db:
+        db.row_factory = sqlite3.Row
+        return [dict(row) for row in db.execute("SELECT day,at,nav,stocks,fx,flow FROM valuation LEFT JOIN flows USING(day) ORDER BY day")]
+
+
+def attest(home, data):
+    """Two immutable dated snapshots. All flows must be at the closing valuation."""
+    import re
+    day, flow = data["day"], data["flow"]
+    if data.get("checked") is not True or not re.fullmatch(r"-?\d{1,16}(?:\.\d{1,6})?", flow):
+        raise ValueError
+    with storage(home) as db:
+        db.execute("BEGIN IMMEDIATE")
+        pair = db.execute("SELECT day,at,nav,detail FROM valuation WHERE day<=? ORDER BY day DESC LIMIT 2",(day,)).fetchall()
+        if len(pair)!=2 or any(r[2] is None for r in pair):
+            raise ValueError
+        current, prior = pair
+        if (day != current[0] or day >= datetime.now(KST).date().isoformat()
+                or current[1] != data["at"] or prior[1] != data["prior"]
+                or (datetime.fromisoformat(day)-datetime.fromisoformat(prior[0])).days != 1
+                or json.loads(current[3]).keys() != json.loads(prior[3]).keys()):
+            raise ValueError
+        db.execute("INSERT OR REPLACE INTO flows VALUES(?,?,?)",(day,prior[0],flow))
