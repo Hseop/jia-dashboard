@@ -135,6 +135,7 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now(
 
 const txEl = id => document.getElementById(id);
 function resetLedger() {
+  txEl('txOverview').hidden=true;
   for (const id of ['txAt','txKrw','txUsd','txPositions','txFile']) txEl(id).value='';
   txEl('txComplete').checked=false;
   for (const id of ['txRows','txReport','txStatus','txInfo']) txEl(id).replaceChildren();
@@ -161,6 +162,8 @@ async function ledgerAction(action) {
   const profile=txEl('txAccount').value;
   const toss=profileRows[profile]?.broker==='toss' && profileRows[profile]?.mode==='api';
   txEl('txExec').hidden=!toss;
+  txEl('txAudit').hidden=!toss;
+  txEl('txOverview').hidden=true;
   txEl('txBasis').textContent=action==='executions'
     ? '주문일 필터 · 기본 최근 7일 · 종료 주문별 체결 요약(KST) · 원장 합산 제외'
     : toss ? '결제일 필터 · 미결제는 예정일 기준 · 매매일은 토스 체결 조회에서 확인하세요.'
@@ -193,8 +196,16 @@ async function ledgerAction(action) {
       });
     }
     const value=await api('/api/ledger',data);
+    const o=value.overview;
+    const basis=profileRows[profile].mode==='manual'?'입력일':toss?'결제일':'주문일';
+    txEl('txDates').textContent='최초·최종 '+basis+'  '+shown(o.first)+' ~ '+shown(o.last);
+    txEl('txSpan').textContent='동기화 범위  '+shown(o.start)+' ~ '+shown(o.end);
+    txEl('txGaps').textContent='미수집 '+o.gaps+'일 · 실패·검토 '+o.failed+'일 · 누락·변경 후보 '+o.disappeared+'행 · 중복 후보 '+o.candidates+'그룹';
+    txEl('txDuplicates').textContent='재수집 제외 '+o.archived+'행'+(toss?' · API 반복 확인 '+o.repeated+'그룹 (보존)':'');
+    txEl('txWaiting').textContent='검산 대기 · '+o.reasons.join(' · ');
+    txEl('txOverview').hidden=false;
     txEl('txInfo').textContent='기초잔고 기준 시각 · '+(value.baseline||'등록 대기');
-    for(const r of value.rows) addCells(txEl('txRows'),[r.trade,r.settlement,r.kind,r.symbol,r.quantity,r.currency,r.amount,r.duplicate ? shown(r.state)+' · 중복 후보' : r.state,r.source]);
+    for(const r of value.rows) addCells(txEl('txRows'),[r.trade,r.settlement,r.kind,r.symbol,r.quantity,r.currency,r.amount,r.repeated ? shown(r.state)+' · API 반복 확인' : r.duplicate ? shown(r.state)+' · 중복 후보' : r.state,r.source]);
     status('txStatus',value.rows.length+'건 · 검증 대기');
     if(value.result) {
       const r=value.result;

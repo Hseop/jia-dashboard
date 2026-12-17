@@ -60,7 +60,7 @@ def connect():
                 db.execute("UPDATE collected SET payload=?,digest=? WHERE id=?",
                            (payload, digest, row["id"]))
             db.execute("PRAGMA user_version=2")
-        elif version not in (2, 3, 4, 5):
+        elif version not in (2, 3, 4, 5, 6):
             raise ValueError("지원하지 않는 원장 DB 버전")
         if version < 3:
             db.execute("""CREATE TABLE opening_cash_at(profile TEXT, at TEXT, currency TEXT,
@@ -72,6 +72,11 @@ def connect():
         if version < 5:
             db.execute("CREATE TABLE baseline(profile TEXT, at TEXT, positions INTEGER, PRIMARY KEY(profile,at))")
             db.execute("PRAGMA user_version=5")
+        if version < 6:
+            db.execute("""CREATE TABLE repeat_check(batch INTEGER REFERENCES batch ON DELETE CASCADE,
+                       day TEXT, outcome TEXT, checked_at TEXT, PRIMARY KEY(batch,day))""")
+            db.execute("CREATE INDEX collected_digest ON collected(digest,batch)")
+            db.execute("PRAGMA user_version=6")
     return db
 
 
@@ -264,7 +269,7 @@ def import_data(db, profile, data):
 
 def entries(db, profiles, args):
     # Show one snapshot per coverage window, keeping superseded observations in history.
-    sql = """SELECT n.*, b.profile,b.source,b.status,b.id AS batch,r.reason,
+    sql = """SELECT n.*, s.digest, b.profile,b.source,b.status,b.id AS batch,r.reason,
                     c.at AS confirmed_at
              FROM normalized n JOIN collected s USING(id) JOIN batch b ON b.id=s.batch
              LEFT JOIN review r ON r.id=n.id LEFT JOIN confirmed c ON c.id=n.id

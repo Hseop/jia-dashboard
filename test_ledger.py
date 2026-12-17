@@ -134,10 +134,12 @@ class LedgerTests(unittest.TestCase):
         import ledger_web
         import sqlite3
         with self.db:
+            self.db.execute("DROP TABLE repeat_check")
+            self.db.execute("DROP INDEX collected_digest")
             self.db.execute("DROP TABLE baseline")
             self.db.execute("PRAGMA user_version=4")
         with contextlib.closing(ledger.connect()) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 5)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 6)
         with ledger_web.gate:
             self.assertFalse(ledger_web.gate.acquire(False))
 
@@ -202,3 +204,38 @@ class LedgerTests(unittest.TestCase):
             for (start, end), (_, previous_end) in zip(ranges, ranges[1:]):
                 self.assertEqual(start - ledger.timedelta(days=1), previous_end)
                 self.assertLessEqual(start, end)
+
+    def test_repeat_evidence_is_scoped_to_snapshot(self):
+        import ledger_audit as audit
+        profile = dict(id="test", broker="toss", mode="api", authorized=True, environment="real")
+        row = dict(transactionType="BUY", settlementDate="2026-01-03", settled=True)
+        self.record("toss", [row, row])
+        self.record("toss", [row, row])
+
+        def fetch(*args, **kwargs):
+            kwargs["on_page"]([row, row])
+            return {"status": "complete"}
+
+        with patch.object(ledger.app, "keychain", return_value="synthetic"), patch.object(
+                ledger.p1_probe, "walk_toss", side_effect=fetch) as get:
+            audit.verify_repeats(self.db, profile)
+        self.assertEqual(get.call_count, 2)
+        rows = audit.active(self.db, profile)
+        summary = audit.summary(self.db, profile, rows, None)
+        self.assertEqual((len(rows), summary["archived"], summary["repeated"]), (2, 2, 1))
+        self.assertIn("기초잔고 미입력", summary["reasons"])
+        self.record("toss", [row, row])
+        result = audit.summary(self.db, profile, audit.active(self.db, profile), None)
+        self.assertEqual((result["candidates"], result["repeated"]), (1, 0))
+        ledger.purge_profile("test")
+        self.assertEqual(self.db.execute("SELECT count(*) FROM repeat_check").fetchone()[0], 0)
+
+    def test_missing_multiplicity_and_failed_replacement(self):
+        import ledger_audit as audit
+        profile = dict(id="test", broker="toss", mode="api")
+        row = dict(transactionType="BUY", settlementDate="2026-01-03", settled=True)
+        self.record("toss", [row, row])
+        self.record("toss", [row])
+        self.record("toss", [], "failed")
+        result = audit.summary(self.db, profile, audit.active(self.db, profile), None)
+        self.assertEqual((result["disappeared"], result["failed"]), (1, 7))

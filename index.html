@@ -7,6 +7,12 @@
 <label>계좌 · 명의자<select id="txAccount"></select></label>
 <div class="grid"><label>시작일<input type="date" id="txStart"></label><label>종료일<input type="date" id="txEnd"></label></div>
 <button data-action="list">원장 조회</button> <button data-action="sync">거래 동기화</button> <button id="txExec" data-action="executions" hidden>토스 체결 조회</button><p id="txBasis"></p>
+<button id="txAudit" data-action="audit" hidden>반복 거래 재확인</button>
+<div id="txOverview" hidden>
+<h3>계좌 전체 기록</h3>
+<div class="grid"><div><strong id="txDates"></strong><p id="txSpan"></p></div>
+<div><strong id="txGaps"></strong><p id="txDuplicates"></p></div></div>
+<p id="txWaiting" role="status"></p></div>
 <p id="txInfo"></p><details><summary>기초잔고 등록</summary>
 <label>기준 시각 (한국시간)<input id="txAt" type="datetime-local"></label>
 <label>원화 예수금<input id="txKrw" type="number" step="any"></label><label>달러 예수금<input id="txUsd" type="number" step="any"></label>

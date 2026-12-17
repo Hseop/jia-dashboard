@@ -1,5 +1,5 @@
 """Portfolio's local transaction actions."""
-from argparse import Namespace
+import ledger_audit
 from contextlib import closing
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -83,6 +83,7 @@ def display_row(row):
     values = {k: row[k] for k in ("kind","symbol","quantity","currency","amount","state","source")}
     toss = row["source"] in ("toss", "toss_pending")
     values["duplicate"] = row.get("reason") == "duplicate_candidate"
+    values["repeated"] = row.get("reason") == "reproduced"
     values["trade"] = None if toss else row["day"]
     values["settlement"] = row["day"] if toss else None
     return values
@@ -113,10 +114,15 @@ def handle(data):
             if not baseline or profile["mode"] != "api":
                 raise app.LabError("API 계좌에 기초잔고를 먼저 등록하세요")
             result = run(db, profile, baseline[0])
-        args = Namespace(profile=pid, history=False, owner=None, broker=None, account=None,
-                         symbol=None, kind=None, currency=None, start=str(start or ""), end=str(end or ""))
+        if action == "audit":
+            ledger_audit.verify_repeats(db, profile)
+        db.execute("BEGIN")
+        current = ledger_audit.active(db, profile)
+        overview = ledger_audit.summary(db, profile, current, baseline)
         if action == "executions":
             rows = execution_rows(profile, start, end)
         else:
-            rows = [display_row(row) for row in ledger.entries(db, {pid: profile}, args)]
-        return dict(rows=rows, baseline=baseline[0] if baseline else None, result=result)
+            rows = [display_row(row) for row in current
+                    if (not start or (row["day"] and row["day"] >= str(start)))
+                    and (not end or (row["day"] and row["day"] <= str(end)))]
+        return dict(rows=rows, baseline=baseline[0] if baseline else None, result=result, overview=overview)
