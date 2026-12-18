@@ -310,6 +310,15 @@ body:has(#analysis:not([hidden]))>header{display:none}
 #analysis #mixSummary p{margin:0}
 #analysis #mixSummary strong{margin:0;font-size:25px}
 @media(max-width:370px){#analysis article{padding:12px}#analysis .seg button{font-size:11px}#analysis .historyRow{font-size:11px}#analysis #gainTotal{font-size:14px}}
+#analysis #gainPeriods{margin-top:0}
+#tradeRange{display:grid;grid-template-columns:1fr 1fr auto;gap:6px;align-items:end;margin:12px 0}
+#tradeRange label,#tradeRange input{display:block;width:100%;min-width:0;font-size:12px;box-sizing:border-box;margin:0;color:var(--dim)}
+#tradeRange input{color:var(--fg);padding:6px 1px;background:var(--soft);border:0;margin-top:5px}
+#analysis #tradeRange button{background:var(--soft);color:var(--accent);font-size:12px;padding:8px}
+#analysis #tradeAll{color:var(--accent);font-size:13px}
+#analysis .tradeLine{font-size:13px;padding:6px 0;overflow-wrap:anywhere}
+#analysis .tradeLine strong{text-align:right}
+#tradeReport summary{font-size:13px;color:var(--dim)}
 </style></head><body>
 <header>
 <button id="choose" aria-haspopup="dialog"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 16L9 9L13 13L21 5"/></svg><span id="scopeName">총 자산</span>⌄</button>
@@ -358,18 +367,24 @@ body:has(#analysis:not([hidden]))>header{display:none}
 <div class="titleLine"><button id="analysisBack" aria-label="자산으로 돌아가기">‹</button><h1 tabindex="-1">분석 <button id="explain" aria-label="계산 기준" aria-expanded="false">ⓘ</button></h1><button id="analysisScope" aria-label="계좌 선택">전체</button></div>
 <div id="views" class="rail"><button data-key="gain">수익</button><button data-key="assets">추이</button><button data-key="mix">비중</button></div>
 </div>
-<p id="analysisInfo" hidden>한국 시간 기준입니다. 평가는 확인된 보유분만 포함합니다. 기간 수익은 양 끝의 수량이 같은 종목의 가격과 환율 변동으로 계산하며 매매·분할·입출금을 보정하지 않습니다. 총 수익은 현재 보유분 평가손익입니다. 검산이 끝난 전체 계좌의 입출금 조정 성과는 성과 검산에서 확인할 수 있습니다.</p>
+<p id="analysisInfo" hidden>한국 시간 기준입니다. 평가는 확인된 보유분만 포함합니다. 원장 성과는 거래·잔고 대조 후 계산합니다. 보유 평가 변동은 양 끝의 수량이 같은 종목의 가격과 환율 변동만 계산합니다. 총 수익은 현재 보유분 평가손익입니다. 검산이 끝난 전체 계좌의 입출금 조정 성과는 성과 검산에서 확인할 수 있습니다.</p>
 <p id="analysisStatus" role="status">조회 중…</p>
 <section id="gainPage" hidden>
-<article>
-<div class="line"><h2>수익 현황</h2><button id="gainDetails" aria-controls="gainRows" aria-expanded="true">자세히</button></div>
 <div class="rail seg" id="gainPeriods"><button data-key="day">오늘</button><button data-key="total">총</button><button data-key="week">이번주</button><button data-key="month">이번달</button><button data-key="quarter">이번분기</button><button data-key="year">올해</button></div>
+<article id="tradeReport">
+<div class="line"><h2>거래 원장 성과</h2><button id="tradeAll">전체 내역</button></div>
+<form id="tradeRange"><label>시작일<input type="date" id="tradeStart"></label><label>종료일<input required type="date" id="tradeEnd"></label><button>조회</button></form>
+<div id="tradeOutput" role="status"></div>
+<p>실현손익은 통화별 이동평균 원가 기준입니다. 별도 비용은 매매 손익에서 차감하지 않습니다. 검산 대기 거래는 확정 원장에 반영하지 않습니다.</p>
+</article>
+<article>
+<div class="line"><h2>보유 평가 변동</h2><button id="gainDetails" aria-controls="gainRows" aria-expanded="true">자세히</button></div>
 <div id="gainTotal" class="line"></div><div id="gainRows"></div>
-<div class="line divider"><span>실현수익</span><span class="muted">원장 검산 대기</span></div>
+
 <p id="gainHint"></p>
 </article>
 <article id="returnChart">
-<div class="line"><h2>수익 차트</h2><div id="intervals" class="rail seg"><button data-key="month">월별</button><button data-key="day">일별</button><button data-key="week">주별</button><button data-key="year">연별</button></div></div>
+<div class="line"><h2>평가 변동</h2><div id="intervals" class="rail seg"><button data-key="month">월별</button><button data-key="day">일별</button><button data-key="week">주별</button><button data-key="year">연별</button></div></div>
 <div class="line"><button id="older" aria-label="이전 기간">‹</button><strong id="calendarLabel"></strong><button id="newer" aria-label="다음 기간">›</button></div>
 <div class="rail modes" id="chartMode"><button data-key="rate">⌁ 수익률</button><button data-key="change">▥ 수익</button></div>
 <canvas id="returnPlot" tabindex="0" aria-label="기간별 평가 변동"></canvas><p id="returnPoint" aria-live="polite"></p>

@@ -73,6 +73,9 @@ def dashboard(app, path, data):
     import monitor
     import performance
     with gate:
+        if path == "/api/trade-performance":
+            import trade_performance
+            return trade_performance.report(app,data)
         if path == "/api/dividends":
             from datetime import datetime
             with closing(app.connect()) as profiles, closing(ledger.connect()) as db:

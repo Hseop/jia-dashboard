@@ -14,7 +14,7 @@ PLIST = Path.home()/"Library"/"LaunchAgents"/(LABEL+".plist")
 ROOT = Path(__file__).resolve().parent
 FILES = ("accounting.py api_probe.py app.py collector.py daily.py keychain.py lab.py ledger.py "
          "ledger_audit.py ledger_history.py ledger_reconcile.py ledger_snapshot.py ledger_web.py "
-         "domestic.py macro.py monitor.py p1_probe.py performance.py portfolio.py statement_close.py statement_csv.py "
+         "domestic.py macro.py monitor.py p1_probe.py performance.py portfolio.py statement_close.py statement_csv.py trade_performance.py "
          "app.js index.html").split()
 
 
