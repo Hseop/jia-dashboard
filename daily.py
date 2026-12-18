@@ -27,6 +27,16 @@ def storage(home):
         db.execute("""CREATE TABLE IF NOT EXISTS prices (
             slot INTEGER, profile TEXT, currency TEXT, symbol TEXT, at TEXT, price TEXT,
             PRIMARY KEY(slot,profile,currency,symbol))""")
+        db.execute("""CREATE TABLE IF NOT EXISTS historical_close (
+            profile TEXT, currency TEXT, symbol TEXT, day TEXT, value TEXT NOT NULL,
+            PRIMARY KEY(profile,currency,symbol,day))""")
+        db.execute("""CREATE TABLE IF NOT EXISTS action_check (
+            profile TEXT, currency TEXT, symbol TEXT, day TEXT, value TEXT NOT NULL,
+            PRIMARY KEY(profile,currency,symbol,day))""")
+        db.execute("CREATE TABLE IF NOT EXISTS kmb_fx(day TEXT PRIMARY KEY,value TEXT NOT NULL)")
+        db.execute("""CREATE TABLE IF NOT EXISTS kis_result(
+            profile TEXT,day TEXT,symbol TEXT,bq TEXT,ba TEXT,sq TEXT,sa TEXT,
+            gain TEXT,fee TEXT,tax TEXT,interest TEXT,PRIMARY KEY(profile,day,symbol))""")
         yield db
 
 
@@ -34,6 +44,9 @@ def purge(home, pid):
     if not (home / "history.sqlite3").exists():
         return
     with storage(home) as db:
+        db.execute("DELETE FROM kis_result WHERE profile=?", (pid,))
+        db.execute("DELETE FROM action_check WHERE profile=?", (pid,))
+        db.execute("DELETE FROM historical_close WHERE profile=?", (pid,))
         db.execute("DELETE FROM prices WHERE profile=?", (pid,))
         db.execute("DELETE FROM valuation WHERE day IN (SELECT day FROM member WHERE profile=?)", (pid,))
         db.execute("DELETE FROM member WHERE day NOT IN (SELECT day FROM valuation)")

@@ -297,7 +297,7 @@ body:has(#analysis:not([hidden]))>header{display:none}
 #analysis .figure{display:block;font-size:27px;margin:8px 0;letter-spacing:-.04em}
 #analysis #trendLegend{margin:20px 0 8px}
 #trendLegend span:first-child{color:var(--blue)}
-#analysis #windows button{flex:none;width:45px;border-radius:30px;font-size:13px}
+#analysis #windows button{flex:1;max-width:45px;border-radius:30px;font-size:13px}
 #analysis #windows button[aria-pressed=true]{background:var(--blue);color:#101214}
 #analysis #trendPoint{margin-top:18px;font-size:13px}
 #analysis #mixBy{margin:0 0 16px}
@@ -318,6 +318,7 @@ body:has(#analysis:not([hidden]))>header{display:none}
 #analysis #tradeAll{color:var(--accent);font-size:13px}
 #analysis .tradeLine{font-size:13px;padding:6px 0;overflow-wrap:anywhere}
 #analysis .tradeLine strong{text-align:right}
+#analysis #dailyRebuild{max-height:380px;overflow:auto}#analysis #dailyRebuild .historyRow{grid-template-columns:1fr 1.3fr 1.3fr;font-size:12px}
 #tradeReport summary{font-size:13px;color:var(--dim)}
 </style></head><body>
 <header>
@@ -374,8 +375,8 @@ body:has(#analysis:not([hidden]))>header{display:none}
 <article id="tradeReport">
 <div class="line"><h2>거래 원장 성과</h2><button id="tradeAll">전체 내역</button></div>
 <form id="tradeRange"><label>시작일<input type="date" id="tradeStart"></label><label>종료일<input required type="date" id="tradeEnd"></label><button>조회</button></form>
-<div id="tradeOutput" role="status"></div>
-<p>실현손익은 통화별 이동평균 원가 기준입니다. 별도 비용은 매매 손익에서 차감하지 않습니다. 검산 대기 거래는 확정 원장에 반영하지 않습니다.</p>
+<div id="stockPeriod"></div><div id="tradeOutput" role="status"></div>
+<p>한투 국내 실현손익은 대조된 증권사 보고액을 우선합니다. 잠정 손익은 통화별 이동평균 원가 기준이며 별도 비용은 차감하지 않습니다. 검산 대기 거래는 확정 원장에 반영하지 않습니다.</p>
 </article>
 <article>
 <div class="line"><h2>보유 평가 변동</h2><button id="gainDetails" aria-controls="gainRows" aria-expanded="true">자세히</button></div>
@@ -384,7 +385,9 @@ body:has(#analysis:not([hidden]))>header{display:none}
 <p id="gainHint"></p>
 </article>
 <article id="returnChart">
-<div class="line"><h2>평가 변동</h2><div id="intervals" class="rail seg"><button data-key="month">월별</button><button data-key="day">일별</button><button data-key="week">주별</button><button data-key="year">연별</button></div></div>
+<div class="line"><h2>수익 차트</h2><div id="intervals" class="rail seg"><button data-key="month">월별</button><button data-key="day">일별</button><button data-key="week">주별</button><button data-key="year">연별</button></div></div>
+<div id="returnSource" class="rail seg"><button data-key="stocks">복원 주식</button><button data-key="nav">순자산</button><button data-key="marks">보유 평가</button></div>
+<p id="historyBasis"></p>
 <div class="line"><button id="older" aria-label="이전 기간">‹</button><strong id="calendarLabel"></strong><button id="newer" aria-label="다음 기간">›</button></div>
 <div class="rail modes" id="chartMode"><button data-key="rate">⌁ 수익률</button><button data-key="change">▥ 수익</button></div>
 <canvas id="returnPlot" tabindex="0" aria-label="기간별 평가 변동"></canvas><p id="returnPoint" aria-live="polite"></p>
@@ -393,12 +396,12 @@ body:has(#analysis:not([hidden]))>header{display:none}
 <button id="verifyReturns">입출금 반영 성과 검산 ›</button>
 </section>
 <section id="trendPage" hidden>
-<div class="line"><h2>투자 자산</h2><select id="assetMode" aria-label="자산 기준"><option value="assets">확인 자산</option><option value="stocks">주식만</option><option value="nav">전체 순자산</option></select></div>
+<div class="line"><h2>투자 자산</h2><select id="assetMode" aria-label="자산 기준"><option value="assets">확인 자산</option><option value="stocks">주식만</option><option value="nav">순자산</option><option value="backfill">복원 주식</option></select></div>
 <strong class="figure" id="trendValue"></strong><div id="trendDelta"></div><p id="trendCost"></p>
 <div id="trendLegend"><span>━ 자산</span><span id="costKey">━ 취득원가</span></div>
 <canvas id="trendPlot" tabindex="0" aria-label="투자 자산 추이"></canvas>
-<div class="rail" id="windows"><button data-key="ytd">올해</button><button data-key="mtd">이달</button><button data-key="30">1달</button><button data-key="180">6달</button><button data-key="365">1년</button></div>
-<article id="trendPoint" aria-live="polite"></article><p id="trendHint"></p>
+<div class="rail" id="windows"><button data-key="all">전체</button><button data-key="ytd">올해</button><button data-key="mtd">이달</button><button data-key="30">1달</button><button data-key="180">6달</button><button data-key="365">1년</button></div>
+<article id="trendPoint" aria-live="polite"></article><p id="trendHint"></p><details id="historicalDays"><summary>일별 복원 기록</summary><div id="dailyRebuild"></div></details>
 </section>
 <section id="mixPage" hidden>
 <div class="rail seg" id="mixBy"><button data-key="symbol">종목별</button><button data-key="type">유형별</button><button data-key="account">계좌별</button><button data-key="currency">통화별</button></div>

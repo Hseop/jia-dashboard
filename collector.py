@@ -49,6 +49,7 @@ def reconcile(app):
 
 def worker(app):
     next_sync = 0
+    next_prices = 0
     while True:
         sleep(30)
         if not gate.acquire(False):
@@ -59,6 +60,15 @@ def worker(app):
             if monotonic() >= next_sync:
                 reconcile(app)
                 next_sync = monotonic() + 3600
+            if monotonic() >= next_prices:
+                import market_history, kis_history
+                next_prices = monotonic() + 21600
+                try:
+                    kis_history.update(app, recent=True)
+                    market_history.backfill(app, recent=True)
+                    market_history.action_checks(app, recent=True)
+                except Exception:
+                    state["prices"]="과거 시세 갱신 대기"
         except Exception:
             state["history"] = "예약 조회 실패"
             sleep_after = 300
@@ -73,6 +83,9 @@ def dashboard(app, path, data):
     import monitor
     import performance
     with gate:
+        if path == "/api/reconstruction":
+            import reconstruction
+            return reconstruction.build(app,data.get("profile"))
         if path == "/api/trade-performance":
             import trade_performance
             return trade_performance.report(app,data)

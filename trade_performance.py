@@ -6,6 +6,7 @@ from decimal import Decimal as D
 import json
 
 import daily
+import kis_history
 import ledger
 import ledger_audit
 from ledger_reconcile import timestamp
@@ -17,6 +18,54 @@ FX = {'EXCHANGE_IN', 'EXCHANGE_OUT'}
 OUT = {'BUY','WITHDRAWAL','TRANSFER_OUT','EXCHANGE_OUT','FEE','TAX'}
 CASH = TRADES | EXTERNAL | FX | {'INTEREST','DIVIDEND','FEE','TAX'}
 ZERO = D(0)
+
+
+def recover_splits(home,pid,rows):
+    """Match whole-position exchanges to independently observed split factors."""
+    candidates=defaultdict(list)
+    for r in rows:
+        if r['problem']=='transfer':
+            candidates[r['currency'],r['symbol'],r['day']].append(r)
+    if not candidates:
+        return {}
+    with daily.storage(home) as db:
+        marks=defaultdict(list)
+        for c,s,d,raw,adj in db.execute("""SELECT c.currency,c.symbol,c.day,c.value,a.value
+                FROM historical_close c JOIN action_check a USING(profile,currency,symbol,day)
+                WHERE c.profile=? ORDER BY c.day""",(pid,)):
+            marks[c,s].append((date.fromisoformat(d),D(raw)/D(adj)))
+    used=set()
+    result={}
+    for (c,s,d),group in candidates.items():
+        ins=[r for r in group if r['kind']=='SECURITIES_TRANSFER_IN']
+        outs=[r for r in group if r['kind']=='SECURITIES_TRANSFER_OUT']
+        if len(ins)!=1 or len(outs)!=1 or not s or min(ins[0]['qty'],outs[0]['qty'])<=0:
+            continue
+        ratio=ins[0]['qty']/outs[0]['qty']
+        if abs(ratio-1)<D('.05'):
+            continue
+        seq=marks[c,s]
+        matches=[b for (a,x),(b,y) in zip(seq,seq[1:]) if (b-a).days<=7
+                 and abs((b-date.fromisoformat(d)).days)<=7 and abs(x/y/ratio-1)<=D('.001')]
+        if len(matches)!=1 or (c,s,matches[0]) in used:
+            continue
+        used.add((c,s,matches[0]))
+        result[c,s,d]=(outs[0]['qty'],ins[0]['qty'],str(matches[0]))
+    return result
+
+
+def corrected_order(row, payload, parents, ambiguous):
+    """Keep only full replacements of an unfilled original. Never add parent fills."""
+    order=payload[row['id']]
+    links=parents.get((row['day'],order.get('ord_gno_brno'),order.get('orgn_odno')),[])
+    if len(links)!=1:
+        return False
+    parent=links[0]
+    return (parent['id'] not in ambiguous and parent['source_key'] and parent['kind']==row['kind']
+            and parent['symbol']==row['symbol'] and parent['quantity'] is not None
+            and D(parent['quantity'])==0 and row['qty']==D(order.get('ord_qty') or 0)
+            and D(order.get('rmn_qty') or 0)==0 and D(order.get('cncl_cfrm_qty') or 0)==0
+            and row['amount'] is not None and D(row['amount'])==row['qty']*D(order.get('avg_prvs') or 0))
 
 
 def movements(db, profile, manual=()):
@@ -50,6 +99,11 @@ def movements(db, profile, manual=()):
         isin=payload[r['id']].get('isinCode')
         if not r['symbol'] and isin and r['kind'] in TRADES:
             r['symbol']=next(iter(symbols[isin])) if len(symbols[isin])==1 else 'ISIN '+isin
+    parents=defaultdict(list)
+    for r in rows:
+        if r['source']=='kis':
+            x=payload[r['id']]
+            parents[r['day'],x.get('ord_gno_brno'),x.get('odno')].append(r)
     groups = defaultdict(list)
     for r in rows:
         groups[r['day'],r['kind'],r['currency'],r['symbol'] or ''].append(r)
@@ -72,12 +126,14 @@ def movements(db, profile, manual=()):
                 pass
             if x.get('exchangeRate'):
                 r['rate'] = D(str(x['exchangeRate']))
+        replacement=source=='kis' and bool(str(x.get('orgn_odno') or '0').strip('0 '))
+        r['recovered']=replacement and corrected_order(r,payload,parents,ambiguous)
         if r['id'] in ambiguous:
             r['problem'] = 'duplicate'
         elif source=='toss_pending' or source=='toss' and r['state']!='settled':
             r['problem'] = 'settlement'
         elif source=='kis' and (not r['source_key'] or r['state']=='canceled' or
-                                str(x.get('orgn_odno') or '0').strip('0 ')):
+                                (replacement and not r['recovered'])):
             r['problem'] = 'order'
         elif not r['day'] or r['currency'] not in CURRENCIES or kind not in CASH:
             r['problem'] = 'transfer' if kind.startswith('SECURITIES_') else 'unsupported'
@@ -152,10 +208,11 @@ def history_check(db,pid,rows):
     return dict(checked=len(keys),mismatch=len(bad)),bad
 
 
-def replay(rows, start, end, anchor=None, initial=None, boundary=None, blocked=()):
+def replay(rows, start, end, anchor=None, initial=None, boundary=None, blocked=(), splits=None):
     book=dict(initial or {})
     boundary=Counter(boundary or {})
     errors=Counter()
+    splits=splits or {}
     amounts=defaultdict(lambda:defaultdict(D))
     sales=defaultdict(lambda:defaultdict(D))
     days=defaultdict(lambda:defaultdict(D))
@@ -206,6 +263,17 @@ def replay(rows, start, end, anchor=None, initial=None, boundary=None, blocked=(
             sells=[x for x in batch if x['kind']=='SELL']
             buys=[x for x in batch if x['kind']=='BUY']
 
+            split=splits.get((*key,d))
+            if (split and len(batch)==2 and held==split[0] and key not in blocked
+                    and all(x['problem']=='transfer' for x in batch) and not unknown):
+                held=split[1]
+                if pooled is None:
+                    book[key]=(held,cost)
+                errors['transfer']-=2
+                if not errors['transfer']:
+                    del errors['transfer']
+                errors['split']+=1
+                continue
             if key in blocked or any(x['problem'] for x in batch):
                 unknown=True
             new=held+sum(x['qty']*(1 if x['kind'] in ('BUY','SECURITIES_TRANSFER_IN') else -1) for x in batch)
@@ -398,7 +466,11 @@ def report(app,query):
             first=min((r['day'] for r in rows if r['day']),default=None)
             anchor,book,boundary=opening(db,pid,start or first)
             check,blocked=history_check(db,pid,rows)
-            amounts,sales,days,errors=replay(rows,start,end,anchor,book,boundary,blocked if not anchor else ())
+            splits=recover_splits(app.HOME,pid,rows)
+            amounts,sales,days,errors=replay(rows,start,end,anchor,book,boundary,blocked if not anchor else (),splits)
+            recovered=sum(bool(r.get('recovered')) for r in rows if r['day'] and (not start or r['day']>=start) and r['day']<=end)
+            if recovered:
+                errors['corrected']=recovered
             if not anchor:
                 errors['opening']+=1
             if p['mode']=='api':
@@ -422,7 +494,33 @@ def report(app,query):
                         cash_summary[c]['external']+=value
                     if kind in FX:
                         cash_summary[c]['exchange']+=value
-            accounts.append(dict(profile=pid,check=check,verified=verified,issues=dict(errors),first=first,
+            official=False
+            if p['broker']=='kis' and p['mode']=='api':
+                checked=kis_history.confirmed(app.HOME,pid,rows)
+                required={(r['day'],r['symbol']) for r in rows if r['source']=='kis' and r['day']
+                          and (not start or start<=r['day']) and r['day']<=end}
+                if required and required<=checked.keys() and not errors['coverage']:
+                    # One source for the whole selected interval. KIS includes buy-only fees.
+                    official=True
+                    for key in ('gross','corrected','basis','opening','order'):
+                        errors.pop(key,None)
+                    for k in ('BUY','SELL','realized','basis','count','pooled'):
+                        amounts['KRW'].pop(k,None)
+                    for k in list(sales):
+                        if k[0]=='KRW':
+                            del sales[k]
+                    for k in list(days):
+                        if k[1]=='KRW':
+                            del days[k]
+                    for d,s in sorted(required):
+                        _,buy,_,sell,gain,fee,tax,interest=checked[d,s]
+                        amounts['KRW']['BUY']-=buy
+                        amounts['KRW']['SELL']+=sell
+                        amounts['KRW']['expenses']+=fee+tax+interest
+                        for group in (amounts['KRW'],sales['KRW',s],days[d,'KRW']):
+                            group['realized']+=gain
+                            group['count']+=1
+            accounts.append(dict(profile=pid,check=check,official=official,verified=verified,issues=dict(errors),first=first,
                                  flows={c:metrics(v) for c,v in cash_summary.items()},
                                  totals={c:metrics(t) for c,t in amounts.items()},
                                  sales=[[c,s,metrics(t)] for (c,s),t in sorted(sales.items())],
