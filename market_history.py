@@ -92,6 +92,17 @@ def ranges(rows,end):
         yield c,s,min(days)-7*DAY,end if qty else min(end,max(days)+DAY)
 
 
+def manual_jobs(app,end):
+    allowed={p['id'] for p in app.all_profiles() if p['authorized'] and p['mode']=='manual'}
+    with closing(app.connect()) as db:
+        for pid,c,s,at in db.execute("""SELECT h.profile_id,h.currency,h.symbol,
+                COALESCE(min(l.deposited),h.as_of) FROM manual_holdings h
+                LEFT JOIN esop_lots l USING(profile_id,symbol)
+                GROUP BY h.profile_id,h.currency,h.symbol"""):
+            if pid in allowed and re.fullmatch(r'[A-Z0-9.-]{1,20}',s):
+                yield pid,c,s,date.fromisoformat(at[:10])-7*DAY,end
+
+
 def backfill(app, recent=False):
     profiles=[p for p in app.all_profiles() if p['mode']=='api' and p['authorized'] and p['environment']=='real']
     get={p['broker']:client(app,p) for p in profiles if p['broker'] in ('toss','kis')}
@@ -101,6 +112,7 @@ def backfill(app, recent=False):
     with closing(ledger.connect()) as db:
         for p in profiles:
             jobs.extend((p['id'],*job) for job in ranges(tp.movements(db,p),end))
+    jobs.extend(manual_jobs(app,end))
     if not jobs:
         return result
     if 'kis' in get:

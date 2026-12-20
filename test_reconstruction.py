@@ -129,3 +129,88 @@ class Reconstruction(TestCase):
         self.assertEqual(len(kis_history.confirmed(self.home,'a',rows)),1)
         daily.purge(self.home,'a')
         self.assertFalse(kis_history.confirmed(self.home,'a',rows))
+
+    def test_cash_reverse_and_minimum_are_separate_from_confirmed(self):
+        days=['2025-01-01','2025-01-02','2025-01-03']
+        rows=[self.item(days[0],'BUY',1,-50),self.item(days[1],'DEPOSIT',0,70),
+              self.item(days[2],'WITHDRAWAL',0,-10)]
+        path,assumed=rec.cash_estimate(rows,days,{}, {})
+        self.assertEqual([path[d]['KRW'] for d in days],[0,70,60])
+        self.assertIn('KRW',assumed)
+        path,assumed=rec.cash_estimate(rows,days,{'KRW':(days[1],D(80))},{})
+        self.assertEqual([path[d]['KRW'] for d in days],[10,80,70])
+        self.assertEqual(assumed,['USD'])
+        self.assertFalse(rec.cash_path(rows,[],{},days[-1]))
+
+    def test_midnight_exchange_no_return_across_gap(self):
+        days=['2025-01-01','2025-01-02','2025-01-03']
+        rows=[self.item(days[1],'EXCHANGE_OUT',0,-1000),self.item(days[2],'EXCHANGE_IN',0,1)]
+        rows[1]['currency']='USD'
+        cash,_=rec.cash_estimate(rows,days,{}, {})
+        self.assertNotIn(days[1],cash)
+        self.assertEqual(cash[days[2]]['USD'],1)
+        path={d:(D(20),v,False) for d,v in cash.items()}
+        result=rec.scenario([path],[1],{days[2]:D(1000)},{1:rows})
+        self.assertEqual(result['estimate']['day'],[])
+        self.assertEqual(rec.scenario([path],[1,2],{}, {})['estimatedPoints'],[])
+
+    def test_transfer_reverse_and_reference_do_not_change_input(self):
+        rows=[self.item('2025-01-01','BUY',2,-20),self.item('2025-01-02','SECURITIES_TRANSFER_IN',2),
+              self.item('2025-01-03','SELL',2,30)]
+        prices={('KRW','ABC'):{'2025-01-02':D(16)}}
+        args=rows,{},prices,defaultdict(set),'2025-01-04'
+        estimate=rec.transfer_costs(*args,{('KRW','ABC'):(D(2),D(25))})
+        self.assertEqual(D(estimate[0]['cost']),30)
+        self.assertEqual(estimate[0]['method'],'reverse')
+        self.assertEqual(rec.transfer_costs(*args,{})[0]['cost'],'32')
+        self.assertEqual(rows[1]['problem'],'transfer')
+
+    def test_all_accounts_valuation_and_weighted_flow(self):
+        a,b='2025-01-01','2025-01-02'
+        paths=[{a:(D(100),{'USD':D(1)},False),b:(D(105),{'USD':D(1)},False)},
+               {a:(D(10),{},False),b:(D(10),{'KRW':D(20)},False)}]
+        result=rec.scenario(paths,[1,2],{a:D(100),b:D(105)},{2:[self.item(b,'DEPOSIT',0,20)]})
+        self.assertEqual(result['estimatedPoints'][1][2],'240')
+        gain=result['estimate']['day'][0]
+        self.assertEqual(D(gain['change']),10)
+        self.assertAlmostEqual(D(gain['rate']),D(10)/220)
+
+    def test_unmatched_exchange_and_incomplete_cash(self):
+        days=['2025-01-01','2025-01-02','2025-01-03']
+        rows=[self.item(days[0],'EXCHANGE_OUT',0,-100)]
+        self.assertFalse(rec.cash_estimate(rows,days,{}, {})[0])
+        rows[0]['problem']='duplicate'
+        self.assertFalse(rec.cash_estimate(rows,days,{}, {})[0])
+        path={d:(None,{'USD':D(10)},True) for d in days}
+        result=rec.scenario([path],[1],{}, {})
+        self.assertEqual(result['estimatedPoints'][0][2:], [None,'0','10'])
+        self.assertFalse(result['estimate']['day'])
+
+    def test_residual_cost_only_for_still_held_transfers(self):
+        rows=[self.item('2025-01-01','SECURITIES_TRANSFER_IN',2),
+              self.item('2025-01-02','SECURITIES_TRANSFER_IN',3)]
+        result=rec.transfer_costs(rows,{}, {},defaultdict(set),'2025-01-04',{('KRW','ABC'):(5,D(50))})
+        self.assertEqual(result[-1]['method'],'pool')
+        self.assertEqual(result[-1]['cost'],'50')
+        rows.append(self.item('2025-01-03','SELL',5,70))
+        result=rec.transfer_costs(rows,{}, {},defaultdict(set),'2025-01-04',{})
+        self.assertEqual([i['method'] for i in result],['unknown','unknown'])
+
+    def test_manual_lots_start_on_deposit_and_do_not_create_profit(self):
+        import sqlite3
+        db=sqlite3.connect(':memory:')
+        self.addCleanup(db.close)
+        db.executescript("""
+          CREATE TABLE manual_holdings(profile_id,currency,symbol,quantity,as_of);
+          CREATE TABLE manual_cash(profile_id,currency,amount,as_of);
+          CREATE TABLE manual_trades(profile_id);
+          CREATE TABLE esop_lots(profile_id,symbol,deposited,quantity);
+          INSERT INTO manual_holdings VALUES('a','KRW','ABC',3,'2025-01-03');
+          INSERT INTO esop_lots VALUES('a','ABC','2025-01-01',1),('a','ABC','2025-01-02',2);
+        """)
+        prices={('KRW','ABC'):{'2025-01-01':D(10)}}
+        path=rec.manual_path(db,'a',prices,defaultdict(set),{},'2025-01-03')
+        self.assertEqual([r[0] for r in path.values()],[10,30,30])
+        self.assertEqual([r['end'] for r in rec.scenario([path],[1],{}, {})['estimate']['day']],['2025-01-03'])
+        db.execute('UPDATE manual_holdings SET quantity=4')
+        self.assertFalse(rec.manual_path(db,'a',prices,defaultdict(set),{},'2025-01-03'))

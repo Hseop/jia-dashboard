@@ -251,9 +251,199 @@ def restored_returns(nav, events):
     return returns
 
 
+def cash_estimate(rows, days, anchors, official):
+    """End-of-day scenario. A minimum opening is conditional on no borrowing and complete flows."""
+    if not days:
+        return {},[]
+    changes=defaultdict(lambda: defaultdict(D))
+    exchange=defaultdict(int)
+    seen=set()
+    for r in rows:
+        d,c,k=r['day'],r['currency'],r['kind']
+        if not d or d<days[0]:
+            return {},[]
+        if d>days[-1] or r['source']=='toss_pending' or r['problem']=='transfer':
+            continue
+        key=d,r['symbol']
+        if r['source']=='kis' and key in official and c=='KRW' and k in tp.TRADES:
+            if key not in seen:
+                _,buy,_,sell,_,fee,tax,interest=official[key]
+                changes[d][c]+=sell-buy-fee-tax-interest
+                seen.add(key)
+        elif r['problem'] or k not in tp.CASH or c not in tp.CURRENCIES:
+            return {},[]
+        else:
+            changes[d][c]+=r['net']
+            if k in tp.FX:
+                exchange[d,k,c]+=1
+    # A midnight FX pair may span two dates. Do not publish the open leg.
+    gaps=set()
+    for c,other in (('USD','KRW'),('KRW','USD')):
+        unmatched=0
+        for d in days:
+            before=unmatched
+            unmatched+=exchange[d,'EXCHANGE_IN',c]-exchange[d,'EXCHANGE_OUT',other]
+            if before and unmatched:
+                return {},[]
+            if unmatched:
+                gaps.add(d)
+    result={d:{} for d in days}
+    assumed=[]
+    for c in tp.CURRENCIES:
+        value=low=ZERO
+        for d in days:
+            value+=changes[d][c]
+            low=min(low,value)
+        if c in anchors:
+            at,balance=anchors[c]
+            value=balance+sum(changes[d][c] for d in days if d>at)
+        else:
+            assumed.append(c)
+            value-=low
+        for d in reversed(days):
+            result[d][c]=value
+            value-=changes[d][c]
+    return {d:v for d,v in result.items() if d not in gaps},assumed
+
+
+def manual_path(db,pid,prices,sessions,fx,end):
+    holdings=list(db.execute('SELECT currency,symbol,quantity,as_of FROM manual_holdings WHERE profile_id=?',(pid,)))
+    balances=list(db.execute('SELECT currency,amount,as_of FROM manual_cash WHERE profile_id=?',(pid,)))
+    if (not holdings and not balances) or db.execute('SELECT 1 FROM manual_trades WHERE profile_id=?',(pid,)).fetchone():
+        return {}
+    positions=[]
+    starts=[at[:10] for _,_,at in balances]
+    for c,s,q,at in holdings:
+        lots=list(db.execute('SELECT deposited,quantity FROM esop_lots WHERE profile_id=? AND symbol=?',(pid,s)))
+        if lots and sum(D(n) for _,n in lots)!=D(q):
+            return {}
+        lots=lots or [(at[:10],q)]
+        starts.append(min(d for d,n in lots))
+        positions.extend((d,c,s,D(n)) for d,n in lots)
+    cash={c:D(v) for c,v,_ in balances}
+    result={}
+    day=date.fromisoformat(max(starts))
+    while str(day)<=end:
+        stamp=str(day)
+        value=ZERO
+        rate=last_known(fx,day,set())
+        for d,c,s,n in positions:
+            if d>stamp:
+                continue
+            px=last_known(prices[c,s],day,sessions[c])
+            if px is None or c=='USD' and not rate:
+                break
+            value+=n*px*(rate if c=='USD' else 1)
+        else:
+            result[stamp]=(value,cash,any(d==stamp for d,_,_,_ in positions))
+        day+=DAY
+    return result
+
+
+def scenario(paths,profiles,fx,events):
+    points=[]
+    amounts={}
+    blocked=set()
+    if profiles and len(paths)==len(profiles) and all(paths):
+        day=date.fromisoformat(max(min(p) for p in paths))
+        stop=min(max(p) for p in paths)
+        while str(day)<=stop:
+            d=str(day)
+            day+=DAY
+            rate=last_known(fx,date.fromisoformat(d),set())
+            rows=[p.get(d) for p in paths]
+            if any(not r for r in rows):
+                points.append([d,None,None,None,None])
+                continue
+            krw,usd=(sum(r[1].get(c,ZERO) for r in rows) for c in tp.CURRENCIES)
+            if any(r[0] is None for r in rows):
+                points.append([d,None,None,str(krw),str(usd)])
+                continue
+            stock=sum(r[0] for r in rows)
+            if usd and not rate:
+                points.append([d,str(stock),None,str(krw),str(usd)])
+                continue
+            amounts[d]=str(stock+krw+usd*(rate or ZERO))
+            points.append([d,str(stock),amounts[d],str(krw),str(usd)])
+            if any(r[2] for r in rows):
+                blocked.add(d)
+    returns=restored_returns(amounts,events)
+    return dict(estimatedPoints=points,estimate=linked({d:returns.get(d) if d not in blocked else None
+                                                       for d,*_ in points}))
+
+
+def transfer_costs(rows,splits,prices,sessions,anchor,targets):
+    """Solve an isolated unknown from remaining moving-average cost, never post to ledger."""
+    grouped=defaultdict(list)
+    result=[]
+    for r in rows:
+        if r['kind'] in tp.TRADES or r['problem']=='transfer':
+            grouped[r['currency'],r['symbol']].append(r)
+    for (c,s),items in grouped.items():
+        held=known=weight=ZERO
+        missing=[]
+        valid=True
+        by_day=defaultdict(list)
+        for r in items:
+            by_day[r['day']].append(r)
+        for d,batch in sorted(by_day.items()):
+            split=splits.get((c,s,d))
+            if split and held==split[0] and len(batch)==2 and d<anchor:
+                held=split[1]
+                continue
+            if (len(batch)==2 and all(r['problem']=='transfer' for r in batch)
+                    and len({r['kind'] for r in batch})==2 and held>=batch[0]['qty']==batch[1]['qty']>0):
+                result.append(dict(day=d,currency=c,symbol=s,quantity=str(batch[0]['qty']),method='carry',
+                                   cost=str(known*batch[0]['qty']/held) if valid and not missing else None))
+                continue
+            if len({r['kind'] for r in batch})>1:
+                if all(r['time'] for r in batch) and len({r['time'] for r in batch})==len(batch):
+                    batch=sorted(batch,key=lambda r:r['time'])
+                elif all(r['kind'] in tp.TRADES for r in batch):
+                    # Explicit pooled-cost scenario when fill ordering is unavailable.
+                    batch=sorted(batch,key=lambda r:r['kind']!='BUY')
+                else:
+                    valid=False
+            if d>=anchor:
+                valid=False
+            for r in batch:
+                n=r['qty']
+                if r['kind']=='SECURITIES_TRANSFER_IN' and n>0:
+                    px=last_known(prices.get((c,s),{}),date.fromisoformat(d),sessions[c])
+                    entry=dict(day=d,currency=c,symbol=s,quantity=str(n),method='close' if px else 'unknown',
+                               cost=str(px*n) if px else None)
+                    result.append(entry)
+                    missing.append(entry)
+                    weight+=n
+                    held+=n
+                elif r['kind']=='BUY' and not r['problem']:
+                    held+=n
+                    known-=r['net']
+                elif r['kind'] in ('SELL','SECURITIES_TRANSFER_OUT') and held>=n>0:
+                    weight*=(held-n)/held
+                    known*=(held-n)/held
+                    held-=n
+                else:
+                    valid=False
+                if held==0:
+                    valid=True
+                    missing=[]
+                    known=weight=ZERO
+        qty,cost=targets.get((c,s),(None,None))
+        if valid and held==qty and weight>0 and len(missing)>1 and cost and cost>known:
+            result.append(dict(day=anchor,currency=c,symbol=s,quantity=str(weight),method='pool',cost=str(cost-known)))
+        if valid and held==qty and weight>0 and len(missing)==1 and cost and cost>known:
+            entry=missing[0]
+            entry.update(method='reverse',cost=str((cost-known)*D(entry['quantity'])/weight))
+    return result
+
+
 def build(app,scope):
     profiles=[p for p in app.all_profiles() if p['authorized'] and (not scope or scope==p['id'])]
     end=str(datetime.now(daily.KST).date()-DAY)
+    estimates=[]
+    transfers=[]
+    notes=[]
     paths=[]
     observed={}
     attested={}
@@ -280,9 +470,12 @@ def build(app,scope):
                 observed[day]=str(values['KRW']+values['USD']*D(rate))
             snaps.append((tp.timestamp(at),marks))
         for p in profiles:
-            if p['mode']!='api':
-                continue
             pid=p['id']
+            if p['mode']!='api':
+                with closing(app.connect()) as manual:
+                    estimates.append(manual_path(manual,pid,*price_series(history,pid),fx,end))
+                notes.append('수동 계좌는 등록·예탁일부터 수량과 입력 현금 유지, 미입력 현금 0 가정')
+                continue
             rows=events[pid]=list(tp.movements(db,p))
             check,bad=tp.history_check(db,pid,rows)
             if not check or bad:
@@ -294,6 +487,27 @@ def build(app,scope):
             path=stock_days(rows,prices,sessions,fx,window,splits,end,official)
             if path:
                 paths.append(path)
+                first=min([d for d in window if window[d]] or [min(path)])
+                days=sorted(d for d in window if first<=d<=end)
+                anchors={}
+                for at,c,v in db.execute('SELECT at,currency,amount FROM opening_cash_at WHERE profile=? AND amount IS NOT NULL ORDER BY at',(pid,)):
+                    if at[:10] in days and not any(r['day']==at[:10] and r['currency']==c and r['kind'] in tp.CASH for r in rows):
+                        anchors[c]=(at[:10],D(v))
+                if p['broker']=='toss':
+                    at=db.execute('SELECT max(at) FROM api_opening WHERE profile=?',(pid,)).fetchone()[0]
+                    targets={(c,s):(D(q),D(v)) for c,s,q,v in db.execute(
+                        'SELECT currency,symbol,quantity,cost FROM opening_position WHERE profile=? AND at=? AND cost IS NOT NULL',(pid,at))}
+                    transfers.extend(transfer_costs(rows,splits,prices,sessions,at[:10],targets))
+                if days and days[-1]==end and len(days)==(date.fromisoformat(days[-1])-date.fromisoformat(first)).days+1 and all(window[d] for d in days):
+                    balances,assumed=cash_estimate(rows,days,anchors,official)
+                    if p['broker']=='toss':
+                        notes.append('토스 결제일 기준 · '+('/'.join(assumed)+' 일말 잔액이 음수가 되지 않는 최소 시작금 가정' if assumed else '기초 현금 기준'))
+                    elif assumed:
+                        balances={}
+                    else:
+                        notes.append('한투 기초 현금 이후 주문일 기준 · 미제공 입출금 없음 가정')
+                    estimates.append({d:(v,balances[d],blocked) for d,(v,_,_,blocked) in path.items()
+                                      if d in balances and (p['broker']=='toss' or d>=max(x[0] for x in anchors.values()))})
                 checkpoints=[(at,a[pid][0]) for at,a in snaps if a[pid]]
                 cash.append(cash_path(rows,checkpoints,window,end) if p['broker']=='toss' else {})
     restored={}
@@ -308,5 +522,6 @@ def build(app,scope):
                 c[stamp]['KRW']+c[stamp]['USD']*rate for c in cash))
     attested.update(restored_returns(restored,events))
     result=combine(paths,{**restored,**observed},attested,end)
+    result.update(scenario(estimates,profiles,fx,events),estimationNotes=list(dict.fromkeys(notes)),transferCosts=transfers)
     result.update(included=len(paths),selected=len(selected),restored=list(restored),observed=len(observed))
     return result

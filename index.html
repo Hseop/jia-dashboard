@@ -318,7 +318,7 @@ body:has(#analysis:not([hidden]))>header{display:none}
 #analysis #tradeAll{color:var(--accent);font-size:13px}
 #analysis .tradeLine{font-size:13px;padding:6px 0;overflow-wrap:anywhere}
 #analysis .tradeLine strong{text-align:right}
-#analysis #dailyRebuild{max-height:380px;overflow:auto}#analysis #dailyRebuild .historyRow{grid-template-columns:1fr 1.3fr 1.3fr;font-size:12px}
+#analysis #transferRows{max-height:260px;overflow:auto;font-size:12px;overflow-wrap:anywhere}#analysis #dailyRebuild{max-height:380px;overflow:auto}#analysis #dailyRebuild .historyRow{grid-template-columns:1fr 1.3fr 1.3fr;font-size:12px}
 #tradeReport summary{font-size:13px;color:var(--dim)}
 </style></head><body>
 <header>
@@ -386,8 +386,8 @@ body:has(#analysis:not([hidden]))>header{display:none}
 </article>
 <article id="returnChart">
 <div class="line"><h2>수익 차트</h2><div id="intervals" class="rail seg"><button data-key="month">월별</button><button data-key="day">일별</button><button data-key="week">주별</button><button data-key="year">연별</button></div></div>
-<div id="returnSource" class="rail seg"><button data-key="stocks">복원 주식</button><button data-key="nav">순자산</button><button data-key="marks">보유 평가</button></div>
-<p id="historyBasis"></p>
+<div id="returnSource" class="rail seg"><button data-key="stocks">복원 주식</button><button data-key="nav">순자산</button><button data-key="estimate">추정 순자산</button><button data-key="marks">보유 평가</button></div>
+<p id="historyBasis"></p><details id="transferDetail" hidden><summary></summary><p>원가 역산은 잔여 평균단가 기준 추정입니다. 체결 순서가 불분명한 날은 매수 후 매도를 가정합니다. 입고일 종가는 취득원가 미확인 시 참고 시가이며 실현손익에서 제외합니다.</p><div id="transferRows"></div></details>
 <div class="line"><button id="older" aria-label="이전 기간">‹</button><strong id="calendarLabel"></strong><button id="newer" aria-label="다음 기간">›</button></div>
 <div class="rail modes" id="chartMode"><button data-key="rate">⌁ 수익률</button><button data-key="change">▥ 수익</button></div>
 <canvas id="returnPlot" tabindex="0" aria-label="기간별 평가 변동"></canvas><p id="returnPoint" aria-live="polite"></p>
@@ -396,7 +396,7 @@ body:has(#analysis:not([hidden]))>header{display:none}
 <button id="verifyReturns">입출금 반영 성과 검산 ›</button>
 </section>
 <section id="trendPage" hidden>
-<div class="line"><h2>투자 자산</h2><select id="assetMode" aria-label="자산 기준"><option value="assets">확인 자산</option><option value="stocks">주식만</option><option value="nav">순자산</option><option value="backfill">복원 주식</option></select></div>
+<div class="line"><h2>투자 자산</h2><select id="assetMode" aria-label="자산 기준"><option value="assets">확인 자산</option><option value="stocks">주식만</option><option value="nav">순자산</option><option value="estimate">추정 순자산</option><option value="backfill">복원 주식</option></select></div>
 <strong class="figure" id="trendValue"></strong><div id="trendDelta"></div><p id="trendCost"></p>
 <div id="trendLegend"><span>━ 자산</span><span id="costKey">━ 취득원가</span></div>
 <canvas id="trendPlot" tabindex="0" aria-label="투자 자산 추이"></canvas>

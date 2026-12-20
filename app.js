@@ -779,6 +779,7 @@ async function requestHistory(){
 function historyBasis(source){
   if(source==='marks')return '동일 수량 보유분의 평가 변동입니다. 매매는 제외합니다.';
   if(!rebuilt)return rebuildMsg;
+  if(source==='estimate')return '추정 · 선택 계좌 전체가 겹치는 날만 표시합니다. '+rebuilt.estimationNotes.join(' · ')+' · 입출금 시각 가중, 대체입출고 당일 수익률 제외. 미확인 거래로 오차가 있을 수 있습니다.';
   if(source==='nav')return '순자산 관측 '+rebuilt.observed+'일 · 현금 대조 복원 '+rebuilt.restored.length+'일. 미확인 잔고나 외부 흐름이 있는 구간은 수익률을 표시하지 않습니다.';
   return '선택 '+rebuilt.selected+'개 중 복원 대상 API 계좌 '+rebuilt.included+'개 · 토스 결제일, 한투 국내 주문일 기준(대조된 비용만 반영). 일봉과 원·달러 환율로 계산한 주식 평가액이며 현금은 제외합니다.';
 }
@@ -971,6 +972,18 @@ function slotKey(range,stamp){
 function drawReturns(){
   const range=selections.intervals,mode=selections.chartMode,latest=todayKey();
   const source=selections.returnSource;
+  const detail=txEl('transferDetail'),items=rebuilt?.transferCosts||[];
+  detail.hidden=source!=='estimate'||!items.length;
+  const target=txEl('transferRows');
+  target.replaceChildren();
+  if(!detail.hidden){
+    const count=method=>items.filter(item=>item.method===method).length;
+    detail.querySelector('summary').textContent='대체입고 · 역산 '+count('reverse')+' · 잔여 원가 묶음 '+count('pool')+' · 동일 수량 입출고 '+count('carry')+' · 시가 참고 '+count('close')+' · 미확인 '+count('unknown');
+    for(const item of [...items].sort((a,b)=>b.day.localeCompare(a.day))){
+      const value=item.cost==null?'—':Number(item.cost).toLocaleString('ko-KR',{maximumFractionDigits:2})+' '+item.currency;
+      target.append(node('p',item.day+' · '+item.symbol+' '+item.quantity+'주 · '+({pool:'잔여 원가 합계 추정(개별 시가와 합산 금지)',carry:'원가 유지 가정',reverse:'역산 추정',close:'참고 시가',unknown:'미확인'})[item.method]+' '+value));
+    }
+  }
   const data=(source==='marks'?book?.charts?.[range]:rebuilt?.[source]?.[range])||[];
   status('historyBasis',historyBasis(source)+(source==='stocks'?' 기초 평가액과 매수액 합계 대비 일별 손익률을 연결했습니다. 대체입출고·누락 구간은 제외합니다.':''));
   const cursor=calendarCursor||(range==='week'?slotKey(range,latest):latest);
@@ -989,7 +1002,7 @@ function drawReturns(){
     b.disabled=!data.length||(dir<0?slots[0].key<=slotKey(range,data[0].end):slots.at(-1).key>=slotKey(range,latest));
     b.onclick=()=>{calendarCursor=dayKey(new Date(Date.UTC(+cursor.slice(0,4),+cursor.slice(5,7)-1+dir*step,1)));drawReturns()};
   }
-  const title={day:'일별',week:'주별',month:'월별',year:'연별'}[range]+' '+({stocks:'주식 손익',nav:'순자산 손익',marks:'평가수익'})[source];
+  const title={day:'일별',week:'주별',month:'월별',year:'연별'}[range]+' '+({estimate:'추정 순자산 손익',stocks:'주식 손익',nav:'순자산 손익',marks:'평가수익'})[source];
   status('tableTitle',title);
   const list=txEl('returnList');list.replaceChildren();
   const available=slots.filter(p=>p.change!=null);
@@ -1009,14 +1022,15 @@ function drawTrend(){
   const select=txEl('assetMode'),id=scope()||'all',windowKey=selections.windows;
 
   const mode=select.value,end=todayKey();
-  const series=rebuilt?.points||[];
+  const estimated=mode==='estimate';
+  const series=(estimated?rebuilt?.estimatedPoints:rebuilt?.points)||[];
   const historical=new Map(series.map(p=>[p[0],p]));
-  const start=windowKey==='all'?(mode==='backfill'||mode==='nav'?series[0]?.[0]||end:book?.charts?.day?.[0]?.end||end):windowKey==='ytd'?end.slice(0,4)+'-01-01':windowKey==='mtd'?end.slice(0,7)+'-01':shifted(end,1-Number(windowKey));
+  const start=windowKey==='all'?(estimated||mode==='backfill'||mode==='nav'?series[0]?.[0]||end:book?.charts?.day?.[0]?.end||end):windowKey==='ytd'?end.slice(0,4)+'-01-01':windowKey==='mtd'?end.slice(0,7)+'-01':shifted(end,1-Number(windowKey));
   const records=new Map((book?.charts?.day||[]).map(r=>[r.end,r]));
   const points=[];
   for(let key=start;key<=end;key=shifted(key,1)){
     const row=records.get(key);
-    const value=mode==='backfill'?historical.get(key)?.[1]:mode==='nav'?(historical.get(key)?.[2]??(!scope()?row?.nav:null)):row?.[mode]?.[id];
+    const value=estimated?historical.get(key)?.[2]:mode==='backfill'?historical.get(key)?.[1]:mode==='nav'?(historical.get(key)?.[2]??(!scope()?row?.nav:null)):row?.[mode]?.[id];
     const base=mode==='assets'?row?.costs?.[id]:null;
     points.push({key,label:windowKey==='all'?key.slice(2,7):key.slice(5).replace('-','.'),value:value==null?null:Number(value),base:base==null?null:Number(base)});
   }
@@ -1044,11 +1058,19 @@ function drawTrend(){
       const line=node('div','');line.className='historyRow';
       line.append(node('span',day),node('span',stock),node('span',nav));dailyRows.append(line);
     }
+    if(estimated){
+      append('날짜','추정 원화','추정 달러');
+      for(const [d,v,n,k,u] of [...series].reverse())if(d>=start){
+        append(d.slice(2),k==null?'—':won(k),u==null?'—':'$'+Number(u).toLocaleString('en-US',{maximumFractionDigits:2}));
+        append('주식 / 순자산',v==null?'—':won(v),n==null?'—':won(n));
+      }
+      return;
+    }
     append('날짜','복원 주식','순자산');
     for(const [d,v,n] of [...series].reverse())if(d>=start)append(d.slice(2),v==null?'—':won(v),n==null?'—':won(n)+(restored.has(d)?' *':''));
   }
   renderDaily();
-  status('trendHint',({backfill:historyBasis('stocks'),assets:'확인된 주식과 예수금 합계입니다. 취득원가는 보유 주식의 원화 환산 원가로, 차트에는 현금을 더했습니다.',stocks:'확인된 주식 평가액만 포함합니다.',nav:historyBasis('nav')+' * 현금 대조 복원값.'})[mode]+' 입출금과 계좌 구성 변화가 포함된 자산 증감입니다.');
+  status('trendHint',({estimate:historyBasis('estimate'),backfill:historyBasis('stocks'),assets:'확인된 주식과 예수금 합계입니다. 취득원가는 보유 주식의 원화 환산 원가로, 차트에는 현금을 더했습니다.',stocks:'확인된 주식 평가액만 포함합니다.',nav:historyBasis('nav')+' * 현금 대조 복원값.'})[mode]+' 입출금과 계좌 구성 변화가 포함된 자산 증감입니다.');
   drawGraph('trendPlot',points,'value','base',p=>status('trendPoint',p.key+' · 자산 '+won(p.value)+(p.base!=null?' · 원가와 현금 '+won(p.base):'')));
 }
 
