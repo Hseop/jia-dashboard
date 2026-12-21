@@ -183,6 +183,10 @@ def update_profile(data):
             if existing["id"] == profile_id or existing["broker"] != profile["broker"] or existing["environment"] != profile["environment"]: continue
             if keychain("get", existing["id"], "account") == new_account:
                 raise LabError("같은 증권사 계좌가 이미 등록되어 있습니다")
+    if new_account and new_account != old["account"] and profile["mode"] == "api":
+        with connect() as db:
+            if db.execute("SELECT 1 FROM manual_journal WHERE profile_id=? LIMIT 1", (profile_id,)).fetchone():
+                raise LabError("수동 거래가 있는 계좌의 번호 변경은 새 계좌로 등록하세요")
     if changed_identity and profile["mode"] == "manual":
         with connect() as db:
             if any(db.execute("SELECT 1 FROM " + table + " WHERE profile_id=? LIMIT 1", (profile_id,)).fetchone() for table in ("manual_journal", "manual_trades", "manual_holdings", "manual_cash")):
@@ -486,20 +490,20 @@ def save_broker_app_check(data):
 
 
 def journal(data):
-    """Display-only records for manual accounts. Never replay against direct holdings."""
+    """Display-only records for authorized accounts. Never replay against direct holdings."""
     action = data.get("action")
     pid = data.get("profile", "")
     with connect() as db:
         if action == "list":
             from performance import selected_profiles
-            profiles = [dict(r) for r in db.execute("SELECT * FROM profiles WHERE authorized=1 AND mode='manual'")]
+            profiles = [dict(r) for r in db.execute("SELECT * FROM profiles WHERE authorized=1")]
             ids = {p["id"] for p in selected_profiles(profiles, pid)}
             return {"rows": [dict(json.loads(payload), profile=owner, journal_id=key)
                              for owner, key, payload in db.execute("SELECT profile_id,id,payload FROM manual_journal ORDER BY rowid DESC")
                              if owner in ids]}
         db.execute("BEGIN IMMEDIATE")
-        if not db.execute("SELECT 1 FROM profiles WHERE id=? AND authorized=1 AND mode='manual'", (pid,)).fetchone():
-            raise LabError("권한이 있는 수동 계좌를 선택하세요")
+        if not db.execute("SELECT 1 FROM profiles WHERE id=? AND authorized=1", (pid,)).fetchone():
+            raise LabError("권한이 있는 계좌를 선택하세요")
         key = data.get("journal_id")
         if key and not db.execute("SELECT 1 FROM manual_journal WHERE id=? AND profile_id=?", (key,pid)).fetchone():
             raise LabError("거래를 다시 조회하세요")
@@ -854,6 +858,17 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+        elif self.path == "/api/company":
+            try:
+                snapshot = json.loads((HOME / "company.local.json").read_text(encoding="utf-8"))
+                rows = snapshot["rows"]
+                if not isinstance(rows, list) or not all(isinstance(r, list) for r in rows):
+                    raise ValueError
+                self.send_json(200, {"rows": rows, "url": snapshot.get("url")})
+            except FileNotFoundError:
+                self.send_json(200, {"rows": []})
+            except (ValueError, TypeError, KeyError, OSError):
+                self.send_json(400, {"error": "기업분석 파일을 확인하세요"})
         elif self.path == "/api/profiles":
             self.send_json(200, {"profiles": all_profiles(), "checks": CHECKS})
         elif self.path == "/api/manual-trades":

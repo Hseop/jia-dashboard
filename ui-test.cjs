@@ -66,6 +66,7 @@ function fixture(n=3,count=7){
       const key=path.split('/').at(-1);
       const body=req.postDataJSON();
       requests.push([key,body]);
+      if(key==='company')return route.fulfill({json:{rows:[['일자','기업','분류','주가'],['2025-01-01','테스트기업','기술','500']]}});
       if(key==='profiles'&&body)return route.fulfill({json:{mode:'manual',id:'demo1'}});
       if(key==='ledger'){
         const rows=data.ledger.rows.map((r,i)=>({...r,profile:body.action==='list_scope'?'demo'+(i%3):body.profile}));
@@ -99,19 +100,22 @@ function fixture(n=3,count=7){
       if(mode==='light')await click('#theme');
       for(const dims of widths){
         await resize(dims);
-        for(const key of ['overview','positions','gain','tx','portfolioPage']){
+        for(const key of ['overview','positions','gain','tx','company','portfolioPage']){
           await go(key);
           if(key==='gain')await page.waitForFunction(()=>document.querySelector('#tradeOutput').textContent.includes('수익률 대기'));
           if(key==='tx')await page.waitForSelector('#txRows tr');
           await check();
           assert.equal(await page.getAttribute('[data-go="'+key+'"]','aria-pressed'),'true');
-          if(key==='positions')assert.equal(await page.isVisible('#stockGrid'),dims[0]>=1024);
+          if(key==='positions')assert(await page.isVisible('#holdings'));
           if(key==='overview')assert(await page.locator('#homeChart').evaluate(el=>el.width>0));
           if([390,1440].includes(dims[0]))await shot(mode+'-'+dims[0]+'-'+key);
         }
         console.log('PASS',mode,dims);
       }
     }
+    await go('company');await click('#companies summary');
+    await page.fill('#companyQuery','없음');assert.equal(await page.locator('#companies details').count(),0);
+    await page.fill('#companyQuery','테스트');await click('#companies summary');
     await go('overview');
     await select('homePeriod','90');
     await go('positions');await click('#quotesView');await page.waitForSelector('#holdings .quoteRow');
@@ -122,8 +126,13 @@ function fixture(n=3,count=7){
     await go('positions');
     await select('currency','USD');await page.fill('#search','AAPL');
     await select('sort','name');await click('#order');
-    await click('#stockRows button');
-    assert.equal(await page.locator('#stockRows .detail:visible').count(),2);
+    await click('#composition summary');
+    await click('#mixBy [data-key=account]');
+    await click('#allocation button');await resize(widths[0]);await page.locator('#composition').scrollIntoViewIfNeeded();await shot('allocation');
+    assert(await page.isVisible('#ring'));
+    await click('#composition summary');
+    await click('#holdings summary');
+    assert.equal(await page.locator('#holdings .child:visible').count(),2);
     for(const dims of widths){
       await resize(dims);await check();
       assert.equal(await page.inputValue('#search'),'AAPL');
@@ -133,7 +142,7 @@ function fixture(n=3,count=7){
       assert.match(await read('#scopeName'),/본인/);
     }
     await choose('증권사 · 삼성증권');
-    assert.equal(await page.locator('#stockRows .detail').count(),1);
+    assert.equal(await page.locator('#holdings .rowInfo').count(),1);
     await go('gain');await click('#intervals [data-key=quarter]');await click('#chartMode [data-key=change]');
     await page.waitForFunction(()=>document.querySelector('#tradeOutput').textContent.includes('수익률 대기'));
     assert.equal(requests.filter(([key])=>key==='trade-performance').at(-1)[1].profile,'broker:samsung');
@@ -141,6 +150,14 @@ function fixture(n=3,count=7){
     await go('tx');await page.waitForSelector('#txRows tr');
     assert.equal(requests.filter(([key])=>key==='ledger').at(-1)[1].profile,'broker:samsung');
     await choose('성장 투자');await page.waitForSelector('#txRows tr');
+    await click('#journalBox summary');await selectJournal('DEPOSIT','700');
+    async function selectJournal(kind,amount){
+      await page.selectOption('#journalForm [name=kind]',kind);
+      await page.fill('#journalForm [name=amount]',amount);
+      await click('#journalForm [type=submit]');await page.waitForSelector('#journalBox:not([open])');
+      await page.waitForSelector('#txRows tr');
+      assert(requests.some(([k,d])=>k==='journal'&&d.action==='save'&&d.profile==='demo0'&&d.kind===kind&&d.amount===amount));
+    }
     await select('txKind','FEE');await page.fill('#txQuery','AAPL');
     await page.fill('#txStart','2026-10-01');await click('[data-action=list]');
     await page.waitForSelector('#txRows tr');
@@ -156,6 +173,7 @@ function fixture(n=3,count=7){
     assert.equal(await page.inputValue('#editProfiles'),'demo0');
     await page.getByText('앱 잔고 대조',{exact:true}).click();
     assert.equal(await page.inputValue('#comparisonProfiles'),'demo0');
+    assert.equal(await page.locator('#regTabs button').count(),3);
     await click('[data-reg=manual]');await page.fill('#profileForm [name=label]','가상 수동');
     await page.fill('#profileForm [name=account]','11112222');await click('#profileForm button[type=submit]');
     await page.waitForSelector('#stocksPanel');await ready();
@@ -163,11 +181,13 @@ function fixture(n=3,count=7){
     await page.getByText('기초잔고 등록',{exact:true}).click();await page.fill('#txKrw','777');
     await choose('연금 저축');await page.waitForSelector('#txRows tr');
     assert.equal(await page.inputValue('#txKrw'),'');assert.equal(await page.isVisible('#txKrw'),false);
-    await click('#journalBox summary');
+    await click('#editCash');assert.equal(await page.inputValue('#manualCashProfiles'),'demo1');
+    await click('#backTx');await click('#editStock');assert.equal(await page.inputValue('#holdingProfiles'),'demo1');
+    await click('#backTx');await click('#journalBox summary');
     await page.fill('#journalForm [name=symbol]','ABC');
     await page.fill('#journalForm [name=quantity]','3');
     await page.fill('#journalForm [name=price]','15');
-    await click('#journalForm [type=submit]');
+    await click('#journalForm [type=submit]');await page.waitForSelector('#journalBox:not([open])');
     await page.waitForSelector('#txRows tr');
     assert(requests.some(([k,d])=>k==='journal'&&d.action==='save'&&d.profile==='demo1'&&d.symbol==='ABC'));
     await click('#preferences');assert.equal(await page.isVisible('#download'),false);
@@ -199,8 +219,8 @@ function fixture(n=3,count=7){
     assert.equal(await page.isVisible('#reviewHoldings'),false);
     assert.match(await read('#topStocks'),/459,000/);
     await go('positions');assert.match(await read('#holdings'),/6주 · 수동/);
-    await resize(widths[4]);assert.match(await read('#stockRows'),/KRW · 수동/);
-    await choose('전체 계좌');assert.match(await read('#stockRows'),/수동 포함/);
+    await resize(widths[4]);assert.match(await read('#holdings'),/6주 · 수동/);
+    await choose('전체 계좌');assert.match(await read('#holdings'),/수동 포함/);
     await resize(widths[0]);
     data.profiles.profiles[1].broker='toss';
     Object.assign(manual,{reference_market_value:manual.market_value,market_value:null,balance_status:'needs_confirmation',input_as_of:as_of});
@@ -212,7 +232,7 @@ function fixture(n=3,count=7){
     await click('#reviewHoldings summary');await shot('manual-review');
     await click('#reviewRows button');assert.equal(await page.inputValue('#holdingForm [name=symbol]'),'005930');
     await go('positions');assert.match(await read('#holdings'),/등록 6주/);
-    await resize(widths[4]);assert.match(await read('#stockRows'),/등록 6/);
+    await resize(widths[4]);assert.match(await read('#holdings'),/등록 6/);
     data=fixture(12,45);await page.reload();await ready();
     for(const dims of widths){
       await resize(dims);

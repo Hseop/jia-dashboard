@@ -177,6 +177,22 @@ class PortfolioIntegrationTests(unittest.TestCase):
             self.assertEqual(app.all_manual_holdings(),original)
             self.assertTrue(all("manual holdings refresh" not in a["missing"] for a in result["accounts"]))
 
+    def test_api_profile_journal_is_independent(self):
+        pid = self.manual("demo", "1111")
+        with app.connect() as db:
+            db.execute("UPDATE profiles SET mode='api', broker='kis', authorized=1 WHERE id=?", (pid,))
+        data = dict(profile=pid, action="save", trade="2025-01-01", currency="KRW", amount="500")
+        for kind in ("DEPOSIT", "WITHDRAWAL"):
+            app.journal(dict(data, kind=kind))
+        rows = app.journal(dict(action="list", profile=pid))["rows"]
+        self.assertEqual([r["amount"] for r in rows], ["-500", "500"])
+        with app.connect() as db:
+            self.assertFalse(db.execute("SELECT * FROM manual_cash").fetchall())
+            db.execute("UPDATE profiles SET authorized=0 WHERE id=?", (pid,))
+        self.assertFalse(app.journal(dict(action="list"))["rows"])
+        with self.assertRaises(LabError):
+            app.journal(dict(data, kind="DEPOSIT"))
+
     def test_journal_never_replays_direct_balances(self):
         pid=app.add_profile(dict(label="demo",broker="samsung",relation="self",account="1234"))["id"]
         app.save_manual_holding(dict(profile_id=pid,symbol="ABC",quantity="3",average_price="10",currency="USD",as_of=app.received_at()))

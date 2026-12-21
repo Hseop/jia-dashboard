@@ -1,9 +1,9 @@
-<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>JIA Dashboard</title><link rel="icon" href="/jia.svg" type="image/svg+xml"><style>[hidden]{display:none!important} nav{display:flex;gap:12px;margin:18px 0} #tx textarea{width:96%;min-height:76px} #tx label{display:block} #tx input[type=checkbox]{width:auto} #tx pre{white-space:pre-wrap}
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>JIA Dashboard</title><style>[hidden]{display:none!important} nav{display:flex;gap:12px;margin:18px 0} #tx textarea{width:96%;min-height:76px} #tx label{display:block} #tx input[type=checkbox]{width:auto} #tx pre{white-space:pre-wrap}
 :root{font-family:system-ui,-apple-system,sans-serif;color:#e7ecf4;background:#101827}body{margin:0 auto;max-width:1040px;padding:28px 18px 70px}h1{font-size:30px;margin:8px 0}h2{font-size:19px}p{color:#aebacf;line-height:1.5}.badge{display:inline-block;color:#77d7b3;background:#193e40;padding:5px 10px;border-radius:20px;font-size:12px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:20px}.card{background:#1b2637;border:1px solid #344158;border-radius:16px;padding:22px;margin-top:22px}label{display:block;font-size:13px;color:#bdc9db;margin:14px 0 5px}input,select,button{font:inherit;box-sizing:border-box}input,select{width:100%;padding:11px 12px;color:#f4f6f9;background:#111a29;border:1px solid #40506a;border-radius:9px}input[type=checkbox]{width:auto;margin-right:8px}button{background:#527ce5;border:0;border-radius:9px;padding:11px 17px;color:white;cursor:pointer;margin-top:16px}button.secondary{background:#34445d}button:disabled{opacity:.5}.small{font-size:12px}.hint{background:#21334a;padding:11px 13px;border-radius:8px}.status{margin-top:14px;min-height:23px;color:#9be8cf}.error{color:#ffb4a8}.table-wrap{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;border-bottom:1px solid #35435a;padding:9px;vertical-align:top;overflow-wrap:anywhere}th{color:#aebacf}.muted{color:#8d9ab1}.summary-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin:18px 0}.metric{background:#111a29;border:1px solid #35435a;border-radius:10px;padding:12px}.metric small{display:block;color:#aebacf;margin-bottom:6px}.metric strong{font-size:17px;overflow-wrap:anywhere}@media(max-width:700px){.grid{grid-template-columns:1fr}}
 body{max-width:1180px;font-variant-numeric:tabular-nums;background:inherit}header,.bar,.pair{display:flex;align-items:center;justify-content:space-between;gap:8px}h1{font-size:24px}h1 span{font-weight:400;color:#91a4c0}header button,nav button,.bar button{margin:0;padding:9px 13px;font-size:14px}nav{gap:5px;overflow:auto;border-bottom:1px solid #40506a;padding-bottom:12px}nav button{background:none;color:inherit}nav button[aria-current]{background:#9de9d1;color:#102c34;font-weight:bold}.bar{font-size:13px}.bar button{flex-shrink:0}h2{margin:0 0 16px}.grid>*{min-width:0}.metric{padding:18px}.metric strong{font-size:21px}.metric:first-child{border-color:#58cdb3}canvas{width:100%}progress{width:100%;accent-color:#54cbb4;height:10px;margin:5px 0 10px}summary{cursor:pointer;padding:10px 0}table{min-width:560px}.scroll{max-height:400px}button:hover{filter:brightness(1.2)}.light{background:#eef3f8;color:#172840}.light .card,.light .metric,.light input,.light select,.light textarea,.light .hint{background:white;color:#172840;border-color:#cfdcea}.light :is(p,label,th,small,.muted,h1 span){color:#445a76}.light .status{color:#006b5b}.light .error{color:#a63221}.light :is(th,td){border-color:#cfdcea}textarea{box-sizing:border-box;width:100%;max-width:100%}#weights{min-width:0}#alerts p{margin:6px 0}#fresh{overflow-wrap:anywhere}@media(max-width:700px){body{padding:14px 10px}.summary-grid{grid-template-columns:1fr 1fr}.metric,.card{padding:12px}.metric strong{font-size:16px}nav{display:grid;grid-template-columns:repeat(4,1fr)}nav button{font-size:11px;padding:9px 0}.grid{gap:4px}.card{overflow:auto}#weights td,#weights th{padding:5px;font-size:11px}}
 #overviewTotals{grid-template-columns:repeat(4,minmax(0,1fr))}#overviewTotals .metric{padding:16px;min-width:0}#overviewTotals span,#overview p{font-size:13px;line-height:1.6}#overviewTotals span{display:block;opacity:.8;margin-top:8px}#overviewTotals strong{font-size:clamp(16px,1.9vw,23px);letter-spacing:-.04em}#overviewTotals .metric:first-child strong{color:#87e4ca}.light #overviewTotals .metric:first-child strong{color:#05654b}
 #leaders{max-height:260px;overflow:auto;padding-right:8px}#leaders .pair,.accountJump{font-size:14px;overflow-wrap:anywhere;flex-wrap:wrap}#leaders span,.accountJump span{margin-left:auto}.accountJump{display:flex;align-items:center;gap:6px;justify-content:space-between;width:100%;padding:14px 10px;background:transparent;color:inherit;margin:0;border-radius:6px;border-bottom:1px solid #8192a844}.accountJump:hover{background:#7193c320}#overview .card{margin-top:8px;margin-bottom:8px}#overview p:last-child{margin-bottom:0}#returnLine{border-top:1px solid #8192a844;padding-top:10px}#trend[hidden]{display:none}.table-wrap table{width:max-content;min-width:100%}.table-wrap td,.table-wrap th{max-width:300px;min-width:65px;line-height:1.55;word-break:keep-all}#positionList td:nth-child(3){min-width:115px}#overviewTotals>p{grid-column:1/-1}
-@media(max-width:850px){#overviewTotals{grid-template-columns:repeat(2,minmax(0,1fr))}#overviewTotals .metric{padding:11px}#overviewTotals span{font-size:11px}#leaders .pair{font-size:13px}#overview .grid{grid-template-columns:1fr}}
+@media all{#overviewTotals{grid-template-columns:repeat(2,minmax(0,1fr))}#overviewTotals .metric{padding:11px}#overviewTotals span{font-size:11px}#leaders .pair{font-size:13px}#overview .grid{grid-template-columns:1fr}}
 :root{--bg:#0f1823;--panel:#182432;--fg:#edf3fa;--dim:#a9b8ca;--edge:#304051;--accent:#68d9c0;--soft:#1d3e40;--plus:#ff9095;--minus:#88b4ff;color-scheme:dark}
 :root.light{--bg:#f5f7f9;--panel:#fff;--fg:#142337;--dim:#607186;--edge:#e1e7ed;--accent:#087762;--soft:#e2f4ef;--plus:#cd3c50;--minus:#2868cf;color-scheme:light}
 :root,body{background:var(--bg);color:var(--fg);font-size:14px;letter-spacing:-.02em}
@@ -64,13 +64,13 @@ summary.position:hover,.position.child{background:var(--bg)}
 #profileForm input,#profileForm select{padding:9px 11px}
 #caveats{font-size:13px}
 #caveats summary{font-weight:600}
-@media(max-width:900px){
+@media all{
 #overviewTotals{grid-template-columns:1fr 1fr;gap:16px 0;padding:15px 0}
 #overviewTotals .metric:nth-child(3){border:0}
 #overviewTotals .metric{padding:0 14px}
 .position{font-size:13px;grid-template-columns:1.15fr .65fr .95fr .95fr 1.1fr 1fr}.position>:nth-child(7){display:none}
 }
-@media(max-width:730px){
+@media all{
 body{padding:0 10px 36px}header{gap:8px;padding:9px 0}nav{gap:0}h1{font-size:18px;gap:4px}h1 svg{width:24px}
 nav button,nav summary{padding:8px 6px;font-size:12px}#theme{font-size:17px;padding:1px}
 .bar{font-size:11px;margin:5px 0}.bar button{padding:4px;font-size:12px}
@@ -98,7 +98,7 @@ nav button,nav summary{padding:8px 6px;font-size:12px}#theme{font-size:17px;padd
 summary.position>:first-child::before{content:"› ";color:var(--accent)}details[open]>summary.position>:first-child::before{content:"⌄ "}
 .rowInfo{background:var(--bg);padding:12px;border-radius:8px;margin:2px 0 6px;font-size:13px}
 #addFirst{margin:8px 0;background:#087762}
-@media(max-width:730px){
+@media all{
 #overview{display:flex;flex-direction:column}
 #overview #assets{order:2}
 #overview #caveats{order:4}
@@ -147,13 +147,13 @@ summary.position>:first-child::before{content:"› ";color:var(--accent)}details
 #scopes::-webkit-scrollbar{height:3px}
 #assets .position small{font-weight:400}
 #overviewTotals .metric:first-child:focus-visible{outline:2px solid var(--accent)}
-@media(max-width:900px){
+@media all{
 #overviewTotals{grid-template-columns:1.35fr 1fr 1fr 1fr}
 #overviewTotals .metric:first-child strong{font-size:21px}
 #overviewTotals .metric,#overviewTotals .metric:first-child{padding:0 12px}
 #assets .position:not(.quoteRow){grid-template-columns:1.5fr .6fr .9fr .9fr 1fr 1fr}
 }
-@media(max-width:730px){
+@media all{
 #overview #overviewTotals{grid-template-columns:1fr 1fr;gap:14px 0;padding:15px 0}
 #overviewTotals .metric:first-child strong{font-size:clamp(18px,5.5vw,23px)}
 #assets .position:not(.quoteRow){grid-template-columns:1.15fr 1fr 1fr}
@@ -249,7 +249,7 @@ header nav{width:auto;margin:0;display:block;order:0}
 body:has(#analysis:not([hidden])){max-width:720px}
 body:has(#analysis:not([hidden]))>header{display:none}
 #analysis{--blue:#3999ff;line-height:1.45;font-size:14px}
-#analysis button{background:none;color:inherit;border:none;margin:0;padding:8px 4px;font-size:inherit;font-weight:500;line-height:1.4}
+:is(#analysis,#composition) button{background:none;color:inherit;border:none;margin:0;padding:8px 4px;font-size:inherit;font-weight:500;line-height:1.4}
 #analysis button:disabled{opacity:.3}
 #analysis button:focus-visible,#analysis canvas:focus-visible{outline:2px solid var(--blue)}
 #analysis .analysisTop{position:sticky;top:0;background:var(--bg);z-index:3;margin:0 -16px}
@@ -259,9 +259,9 @@ body:has(#analysis:not([hidden]))>header{display:none}
 #analysis #analysisScope{justify-self:end;max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:12px;color:var(--dim)}
 #analysis #analysisBack,#analysis #older,#analysis #newer{font-size:30px;line-height:1;width:38px;text-align:left}
 #analysis #newer{text-align:right}
-#analysis .rail,#analysis .line,#trendLegend{display:flex;align-items:center;justify-content:space-between;gap:6px}
-#analysis .rail button{flex:1;white-space:nowrap;color:var(--dim);padding:10px 0}
-#analysis .rail button[aria-pressed=true]{color:var(--fg);font-weight:650}
+:is(#analysis,#composition) .rail,:is(#analysis,#composition) .line,#trendLegend{display:flex;align-items:center;justify-content:space-between;gap:6px}
+:is(#analysis,#composition) .rail button{flex:1;white-space:nowrap;color:var(--dim);padding:10px 0}
+:is(#analysis,#composition) .rail button[aria-pressed=true]{color:var(--fg);font-weight:650}
 #analysis #views{border-bottom:1px solid var(--edge);gap:0}
 #analysis #views button{border-radius:0;font-size:16px;border-bottom:2px solid transparent}
 #analysis #views button[aria-pressed=true]{border-color:currentColor}
@@ -269,9 +269,9 @@ body:has(#analysis:not([hidden]))>header{display:none}
 #analysis article{padding:19px;border-radius:18px;background:var(--panel);margin:0 0 16px}
 #analysis h2{font-size:18px;margin:0}
 #analysis p,#analysis .muted,#trendLegend{color:var(--dim);font-size:12px;line-height:1.65}
-#analysis .seg{border-radius:30px;background:var(--soft);gap:0;padding:2px;margin:14px 0}
-#analysis .seg button{border-radius:30px;font-size:12px;padding:7px 0}
-#analysis .seg button[aria-pressed=true]{background:var(--bg)}
+:is(#analysis,#composition) .seg{border-radius:30px;background:var(--soft);gap:0;padding:2px;margin:14px 0}
+:is(#analysis,#composition) .seg button{border-radius:30px;font-size:12px;padding:7px 0}
+:is(#analysis,#composition) .seg button[aria-pressed=true]{background:var(--bg)}
 #analysis #gainDetails{font-size:12px}
 #gainDetails:before{content:'○ ';font-size:14px}
 #gainDetails[aria-expanded=true]:before{content:'◉ '}
@@ -287,7 +287,7 @@ body:has(#analysis:not([hidden]))>header{display:none}
 #analysis #intervals{margin:0;width:54%}
 #analysis .modes,#trendLegend{justify-content:center;gap:18px;margin:8px 0}
 #analysis .modes button{flex:none;font-size:13px}
-#analysis canvas{display:block;width:100%;height:190px;touch-action:pan-y;cursor:crosshair}
+:is(#analysis,#composition) canvas{display:block;width:100%;height:190px;touch-action:pan-y;cursor:crosshair}
 #analysis #returnPoint{min-height:21px}
 #analysis .historyRow{display:grid;grid-template-columns:1fr 1fr 1.5fr;text-align:right;padding:6px 0;font-size:13px}
 #analysis .historyRow span:first-child{text-align:left}
@@ -300,16 +300,16 @@ body:has(#analysis:not([hidden]))>header{display:none}
 #analysis #windows button{flex:1;max-width:45px;border-radius:30px;font-size:13px}
 #analysis #windows button[aria-pressed=true]{background:var(--blue);color:#101214}
 #analysis #trendPoint{margin-top:18px;font-size:13px}
-#analysis #mixBy{margin:0 0 16px}
-#analysis #ring{max-width:none;width:min(70%,265px);height:auto;margin:6px auto 18px;cursor:pointer}
-#analysis #allocation{margin:0 -16px}
-#analysis #allocation button{width:100%;border-radius:0;padding:9px 16px;gap:9px}
-#analysis #allocation button[aria-pressed=true],#analysis #allocation button:hover{background:var(--soft)}
-#analysis #allocation .name{text-align:left}
-#analysis #allocation canvas{width:14px;height:14px;flex:none;cursor:pointer}
-#analysis #mixSummary p{margin:0}
-#analysis #mixSummary strong{margin:0;font-size:25px}
-@media(max-width:370px){#analysis article{padding:12px}#analysis .seg button{font-size:11px}#analysis .historyRow{font-size:11px}#analysis #gainTotal{font-size:14px}}
+:is(#analysis,#composition) #mixBy{margin:0 0 16px}
+:is(#analysis,#composition) #ring{max-width:none;width:min(70%,265px);height:auto;margin:6px auto 18px;cursor:pointer}
+:is(#analysis,#composition) #allocation{margin:0 -16px}
+:is(#analysis,#composition) #allocation button{width:100%;border-radius:0;padding:9px 16px;gap:9px}
+:is(#analysis,#composition) #allocation button[aria-pressed=true],:is(#analysis,#composition) #allocation button:hover{background:var(--soft)}
+:is(#analysis,#composition) #allocation .name{text-align:left}
+:is(#analysis,#composition) #allocation canvas{width:14px;height:14px;flex:none;cursor:pointer}
+:is(#analysis,#composition) #mixSummary p{margin:0}
+:is(#analysis,#composition) #mixSummary strong{margin:0;font-size:25px}
+@media(max-width:370px){:is(#analysis,#composition) article{padding:12px}:is(#analysis,#composition) .seg button{font-size:11px}:is(#analysis,#composition) .historyRow{font-size:11px}:is(#analysis,#composition) #gainTotal{font-size:14px}}
 #analysis #gainPeriods{margin-top:0}
 #tradeRange{display:grid;grid-template-columns:1fr 1fr auto;gap:6px;align-items:end;margin:12px 0}
 #tradeRange label,#tradeRange input{display:block;width:100%;min-width:0;font-size:12px;box-sizing:border-box;margin:0;color:var(--dim)}
@@ -337,10 +337,10 @@ body:has(#analysis:not([hidden]))>header{display:flex}
 .surface h2{font-size:17px}
 .surface .pair{gap:10px;min-height:32px}
 .surface .pair strong{text-align:right}
-.surface button,#stockGrid button,#clearSearch{margin:0;border:none;background:none;color:var(--accent);padding:6px 0;font-size:13px}
+.surface button,#clearSearch{margin:0;border:none;background:none;color:var(--accent);padding:6px 0;font-size:13px}
 #homeChart{display:block;height:186px;cursor:crosshair;touch-action:pan-y}
 #homePeriod{width:auto;font-size:12px;padding:6px 10px;margin:0;background:var(--soft);border:0}
-#overview .surface p,#byAccount small,#accountPicker small,#topStocks small,#stockGrid small{display:block;color:var(--dim);font-size:12px;font-weight:400;margin:5px 0 0}
+#overview .surface p,#byAccount small,#accountPicker small,#topStocks small{display:block;color:var(--dim);font-size:12px;font-weight:400;margin:5px 0 0}
 #split progress{display:block;margin:16px 0 10px;border:0;border-radius:8px;overflow:hidden}
 #split progress::-webkit-progress-bar{background:#7089eb}
 #split progress::-webkit-progress-value{background:var(--accent)}
@@ -351,7 +351,7 @@ body:has(#analysis:not([hidden]))>header{display:flex}
 #topStocks .emblem{flex:none}
 #topStocks small.up{color:var(--plus)}#topStocks small.down{color:var(--minus)}
 #accountPicker button{display:block;padding:12px}
-#accountPicker button[aria-pressed=true],#accountPicker button:hover,#topStocks button:hover,#byAccount button:hover,#stockGrid tr:hover{background:var(--soft)}
+#accountPicker button[aria-pressed=true],#accountPicker button:hover,#topStocks button:hover,#byAccount button:hover{background:var(--soft)}
 #accountPicker button[aria-pressed=true]{color:var(--accent)}
 #accountPicker h2{margin-bottom:12px}
 #accountInfo p{margin:14px 0}
@@ -361,15 +361,7 @@ body:has(#analysis:not([hidden]))>header{display:flex}
 #accountsPanel details .card{max-width:none}
 .table-wrap{max-height:65vh;overflow:auto}
 .table-wrap th{position:sticky;top:0;background:var(--soft);z-index:1}
-#stockGrid td,#stockGrid th,#tx td:nth-child(6),#tx th:nth-child(6),#tx td:nth-child(8),#tx th:nth-child(8){text-align:right;white-space:nowrap}
-#stockGrid :is(td,th):first-child{white-space:normal;text-align:left;min-width:145px;max-width:240px;position:sticky;left:0;background:var(--panel)}
-#stockGrid th:first-child{z-index:2;background:var(--soft)}
-#stockGrid td{vertical-align:middle}
-#stockGrid button{text-align:left;color:inherit;font-weight:650;overflow-wrap:anywhere}
-#stockGrid button:before{content:'› ';color:var(--accent)}
-#stockGrid button[aria-expanded=true]:before{content:'⌄ '}
-#stockGrid .detail td{background:var(--bg);font-size:12px}
-#stockGrid td:nth-child(6){font-weight:700}
+#tx td:nth-child(6),#tx th:nth-child(6),#tx td:nth-child(8),#tx th:nth-child(8){text-align:right;white-space:nowrap}
 #tools{margin-bottom:14px;flex-wrap:wrap}
 #tools input{flex:1;min-width:110px}
 #tools select{width:auto;font-size:12px}
@@ -380,11 +372,11 @@ body:has(#analysis:not([hidden]))>header{display:flex}
 #analysis #analysisScope{display:none}
 #analysis .titleLine{display:flex;padding:0;justify-content:space-between}
 #analysis .titleLine h1{font-size:12px;color:var(--dim)}
-#analysis .line{flex-wrap:wrap}
+:is(#analysis,#composition) .line{flex-wrap:wrap}
 #analysis #intervals{width:100%}
 #analysis #gainPage{display:grid;gap:14px}
 #analysis #gainPage>*{min-width:0;margin:0}
-#analysis #divChart canvas{height:86px}
+:is(#analysis,#composition) #divChart canvas{height:86px}
 #analysis #divChart{gap:2px}
 #analysis #divChart>span{min-width:0;font-size:10px}
 #analysis #divPanel .actions{max-width:100%}
@@ -403,8 +395,7 @@ body:has(#analysis:not([hidden]))>header{display:flex}
 #analysis #gainRows .name{flex:1}
 #analysis .gainLine{flex-wrap:nowrap}
 #analysis .number{overflow-wrap:anywhere;max-width:60%}
-@media(max-width:1023px){
- #stockGrid{display:none}
+@media all{
  #assets.card{padding:0;background:none}
  #tx .filters .grid{flex:1 0 72%;grid-template-columns:1fr 1fr}
  #tx .filters>input,#tx .filters>select{flex-basis:44%}
@@ -426,7 +417,7 @@ body:has(#analysis:not([hidden]))>header{display:flex}
  #tx td:nth-child(7):before{content:'통화 '}
  #tx td:nth-child(10):before{content:'출처 '}
 }
-@media(max-width:599px){
+@media all{
  #pageTitle{font-size:17px}
  #pageHeading{margin:4px 0 6px}
  #overview #analysisTabs{margin:7px 0 0}
@@ -440,56 +431,10 @@ body:has(#analysis:not([hidden]))>header{display:flex}
  #regTabs{gap:4px}
  #analysis article,#analysis #divPanel,#tx.card,.surface{padding:14px}
 }
-@media(min-width:600px){
- .workspace{grid-template-columns:repeat(2,minmax(0,1fr))}
- #overview #overviewTotals{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
- #overview #overviewTotals:not(.expanded) .metric:not(:first-child),#overview #overviewTotals.expanded .metric:not(:first-child){display:flex;flex-direction:column;align-items:flex-start;gap:1px;padding:0}
- #overview #overviewTotals .metric:first-child{flex-direction:column;align-items:flex-start;justify-content:center;gap:1px}
- #overview #overviewTotals .metric:first-child strong{font-size:clamp(23px,2.2vw,35px)}
- #overview #overviewTotals .metric:not(:first-child) strong{font-size:clamp(17px,1.55vw,26px)}
- #overview #overviewTotals .metric span{margin:0}
- #overview #overviewTotals .metric:first-child span{display:none}
- #overview #analysisTabs{display:none}
- #homeChart{height:225px}
- #analysis #views{max-width:520px;margin:auto}
- #analysis #trendPage,#analysis #mixPage{max-width:900px;margin:auto}
- #analysis #returnPlot,#analysis #trendPlot{height:260px}
- #analysis #gainPeriods{max-width:600px;width:100%}
- #analysis #intervals{width:60%}
-}
-@media(min-width:600px) and (max-width:767px){
- .workspace>.surface:first-child,.workspace>.surface:last-child{grid-column:1/-1}
-}
-@media(min-width:1024px){
- body,body:has(#overview:not([hidden])),body:has(#analysis:not([hidden])){--side:164px;padding:0 26px 48px calc(var(--side) + 26px)}
- #dock{width:var(--side);top:0;flex-direction:column;justify-content:flex-start;padding:24px 12px;box-sizing:border-box;gap:6px;border:0;border-right:1px solid var(--edge);background:var(--bg)}
- #dock:before{content:'JIA';font-size:25px;font-weight:800;letter-spacing:.03em;margin:0 14px 32px;color:var(--accent)}
- #dock button{flex:none;flex-direction:row;gap:14px;max-width:none;font-size:15px;padding:14px}
- #dock button:hover,#dock button[aria-pressed=true]{background:var(--soft)}
- header{border-bottom:1px solid var(--edge);padding:17px 0}
- #pageHeading{margin:24px 0}
- #fresh{font-size:13px}
- #pageTitle{font-size:26px}
- #overview #overviewTotals{grid-template-columns:1.45fr 1fr 1fr 1fr;padding:0 0 8px}
- .workspace{grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:18px}
- #accountsPanel{grid-template-columns:minmax(0,1fr) minmax(0,1.65fr);align-items:start}
- #accountPicker{grid-row:1/4;max-height:68vh;overflow:auto}
- #accountsPanel details{grid-column:2}
- #analysis #gainPage{grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);align-items:start}
- #gainPeriods,#verifyReturns{grid-column:1/-1}
- #returnChart{grid-column:2;grid-row:2/4}
- #analysis #divPanel{grid-column:1/-1}
- #assets:has(#values[aria-pressed=true]) #holdings,#assets:has(#quotesView[aria-pressed=true]) #stockGrid{display:none}
- #assets #tools{max-width:640px}
- #assets #holdings .quoteRow{grid-template-columns:minmax(0,1fr) 28% 24%}
-}
-@media(min-width:1440px){
- body,body:has(#overview:not([hidden])),body:has(#analysis:not([hidden])){--side:208px;padding-right:42px;padding-left:calc(var(--side) + 42px)}
- .surface,#assets.card,#tx.card,#analysis article{padding:24px}
- .workspace{gap:22px}
- #stockGrid td,#stockGrid th{font-size:14px;padding:12px}
- #analysis #returnPlot,#analysis #trendPlot{height:320px}
-}
+
+
+
+
 #tx .filters button{background:var(--accent);color:var(--bg);font-weight:650}
 #tx .filters :is(input,select),#tools :is(input,select){background:var(--bg);border-color:var(--edge);color:var(--fg)}
 #analysis #gainRows small.up,#analysis #gainRows .up small{color:var(--plus)}
@@ -501,10 +446,7 @@ body:has(#analysis:not([hidden]))>header{display:flex}
 #overview .surface strong{min-width:0}
 #analysis #returnChart{align-self:start}
 #drawer #scopes span{white-space:normal;overflow-wrap:anywhere}
-@media(min-width:1024px){
- #assets #gainMode{display:none}
- #analysis #gainPage{grid-template-rows:auto auto 1fr}
-}
+
 
 :root:not(.light){--bg:#101415;--panel:#191f21;--soft:#23302f;--edge:#2d3739;--accent:#65e1b5;--dim:#a2b1b5}
 :root.light{--bg:#f3f6f6;--accent:#006e57;--soft:#def3eb}
@@ -529,14 +471,9 @@ body:has(#analysis:not([hidden]))>header{display:flex}
 #dock svg{stroke-width:1.8}
 #topStocks .emblem{background:var(--soft);color:var(--accent);border-radius:11px}
 #overview #overviewTotals .metric:first-child small{font-size:12px}
-@media(min-width:1024px){
- #brand{position:fixed;top:24px;left:26px;z-index:6}
- #dock{padding-top:94px}
- #overview #overviewTotals .metric:first-child strong{font-size:clamp(23px,2.3vw,38px)}
- #reviewRows{display:grid;grid-template-columns:1fr 1fr;column-gap:28px}
-}
-@media(max-width:599px){
- #brand span{display:none}#brand img{width:29px;height:29px}
+
+@media all{
+
  #theme,#reload,#preferences{padding:6px}
  #reviewHoldings summary{display:grid;grid-template-columns:1fr auto}
  #reviewHoldings summary:after{grid-column:2;grid-row:1/3}
@@ -548,9 +485,50 @@ body:has(#analysis:not([hidden]))>header{display:flex}
 #journalForm>*{margin:0;min-width:0}
 #journalForm input,#journalForm select{margin:4px 0 0;width:100%;min-width:0}
 #tx td button{padding:5px 9px;font-size:12px;margin:4px 3px}
+
+:root:not(.light){--bg:#10121a;--panel:#1a1e2a;--soft:#252c40;--edge:#2d3446;--fg:#f3f5fc;--dim:#a3aec6;--accent:#a5b4ff;--plus:#ff7183;--minus:#6aadff}
+:root.light{--bg:#f5f6fb;--panel:#fff;--soft:#edf0ff;--fg:#191e33;--dim:#5d6780;--edge:#e2e6f1;--accent:#494fc7;--plus:#d93150;--minus:#1767d0}
+html body,body:has(main),body:has(#overview:not([hidden])),body:has(#analysis:not([hidden])){max-width:510px;letter-spacing:-.018em;font-variant-numeric:tabular-nums}
+#brand{color:var(--fg);letter-spacing:-.055em;font-weight:850;font-size:22px}
+#dock{max-width:542px;margin:auto;display:grid;grid-template-columns:repeat(6,1fr);background:var(--panel)}
+#dock button{font-size:11px;letter-spacing:-.04em;padding:10px 0;min-width:0;color:var(--dim);line-height:1.45;transition:color .15s}
+#dock button[aria-pressed=true]{color:var(--accent)}
+#dock button[aria-pressed=true] svg{stroke-width:2.35}
+button:active{opacity:.72}
+#pageTitle{font-size:20px}
+#overview #overviewTotals .metric:first-child strong{font-size:clamp(24px,7vw,34px);letter-spacing:-.045em}
+#composition{margin:12px 0 20px;padding:4px 14px}
+#composition summary{box-sizing:border-box;padding:0;display:flex;align-items:center;gap:10px;min-height:44px;font-size:15px;font-weight:650}
+#composition summary:after{content:'＋';margin-left:auto;color:var(--accent)}
+#composition[open] summary:after{content:'−'}
+#composition small,#company small{font-size:12px;color:var(--dim);font-weight:450}
+#mixSummary{text-align:center}
+#mixSummary .figure{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+#mixSummary>span{font-weight:700;font-size:16px;overflow-wrap:anywhere}
+#mixSummary p,#mixHint{font-size:13px;color:var(--dim)}
+#composition #allocation .name{flex:1}
+#composition #mixHint{margin:10px 0}
+#composition #mixBy button,#composition #allocation button{min-height:40px}
+#composition #ring{width:185px}
+#composition #allocation{margin:0}
+#composition #allocation button{padding:10px 6px;border-radius:10px}
+body:has(#company:not([hidden])) #fresh{display:none}
+#company a{color:var(--accent);font-size:13px;white-space:nowrap}
+#company input{min-width:0;flex:1}
+#company select{max-width:43%}
+#companies details{border-bottom:1px solid var(--edge);margin:0;padding:0}
+#companies summary{display:grid;grid-template-columns:1fr auto;align-items:center;gap:6px 12px;padding:17px 0}
+#companies summary :nth-child(even){text-align:right}
+#companies details[open]{background:var(--panel);border-radius:16px;padding:0 14px 14px;margin:8px 0;border:none}
+#companies .pair{font-size:14px;padding:7px 0;color:var(--dim)}
+#companies b{color:var(--fg);font-weight:600}
+#companies h3{font-size:13px;color:var(--accent);margin:18px 0 6px}
+#pickJournal,#tx #journalBox{width:100%;box-sizing:border-box;margin:0 0 15px;background:var(--soft);color:var(--accent);border-radius:14px}
+#adjustBalance{display:flex;gap:8px;margin-bottom:16px}
+#adjustBalance button{flex:1;color:var(--fg);background:var(--bg);font-size:13px}
 </style></head><body>
 <header>
-<button id="brand" aria-label="JIA 자산 홈"><img alt="" src="/jia.svg" width="35" height="35"><span>JIA</span></button>
+<button id="brand" aria-label="JIA 자산 홈"><span>JIA</span></button>
 <button id="choose" aria-haspopup="dialog"><span id="scopeName">전체 계좌</span><svg class="" viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
 <button id="theme" aria-label="화면 모드 전환" title="화면 모드 전환"><svg class="sun" viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0"/></svg><svg class="moon" viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.7 14A9 9 0 0 1 10 3.3 9 9 0 1 0 20.7 14Z"/></svg></button>
 <button id="reload" aria-label="잔고 새로고침"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 4V10H15 M3 20V14H9 M21 10A9 9 0 0 0 5 6 M3 14A9 9 0 0 0 19 18"/></svg></button>
@@ -558,10 +536,10 @@ body:has(#analysis:not([hidden]))>header{display:flex}
 <nav hidden>
 <details id="extras"><summary aria-label="메뉴"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5H21 M3 12H21 M3 19H21"/></svg></summary><div>
 <button data-page="positions">포트폴리오</button><button data-page="overview" id="showPortfolio">자산</button>
-<button data-page="portfolioPage">계좌·종목 등록</button>
+<button data-page="portfolioPage">계좌 관리</button>
 <button data-page="tx" id="showTx">거래내역</button><button data-page="performance">성과 검산</button>
 <button data-page="portfolio">잔고 상세</button><button data-page="risk">위험 분석</button><button data-page="market">시장</button>
-<button data-page="settings">설정</button></div></details>
+<button data-page="company">기업분석</button><button data-page="settings">설정</button></div></details>
 </nav>
 </header>
 <dialog id="drawer" aria-label="계좌"><h2>계좌<button id="closeDrawer" aria-label="닫기">×</button></h2>
@@ -572,6 +550,7 @@ body:has(#analysis:not([hidden]))>header{display:flex}
 <button data-go="positions"><svg class="" viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3a9 9 0 1 0 11 11H10zM14 2v8h8a9 9 0 0 0-8-8Z"/></svg>포트폴리오</button>
 <button data-go="gain"><svg class="" viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h16M6 16v-5m6 5V4m6 12V8"/></svg>성과</button>
 <button data-go="tx"><svg class="" viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h17l-4-4M21 16H4l4 4"/></svg>거래내역</button>
+<button data-go="company"><svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 20H4V4a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v5M8 7h6M8 11h3M19 18l3 3"/><circle cx="16" cy="15" r="4"/></svg>기업분석</button>
 <button data-go="portfolioPage"><svg class="" viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 8V6a2 2 0 0 0-2-2H6a3 3 0 0 0 0 6h15v10H6a3 3 0 0 1-3-3V7M21 15h-5"/></svg>계좌</button>
 </div>
 <div id="pageHeading"><h1 id="pageTitle" tabindex="-1">자산</h1><div id="fresh" role="status">잔고 조회 중…</div></div>
@@ -591,17 +570,22 @@ body:has(#analysis:not([hidden]))>header{display:flex}
 <section class="surface"><div class="pair"><h2>예수금</h2><button id="detailsLink">잔고 상세 ›</button></div><div id="moneyRows"></div><p id="overviewFx"></p>
 <details id="caveats"><summary id="reviewLabel">확인할 항목</summary><div id="alerts"></div></details></section>
 </div></main>
+<main id="company" hidden>
+<div class="pair"><p id="researchStatus" role="status"></p><a id="sheetLink" hidden target="_blank" rel="noopener noreferrer">원본 시트 ↗</a></div>
+<div class="pair"><input id="companyQuery" type="search" placeholder="기업 검색" aria-label="기업 검색"><select id="sector" aria-label="분류"><option value="">전체 분류</option></select></div>
+<div id="companies"></div></main>
 <main id="positions" hidden>
+<details id="composition" class="surface"><summary>자산 구성 <small>종목 · 유형 · 계좌 · 통화</small></summary></details>
 <section class="card" id="assets">
 <h2>보유종목 <span id="assetCount"></span></h2>
 <div class="inline"><div class="segments"><button id="quotesView" aria-pressed="false">시세</button><button id="values" aria-pressed="true">평가</button></div>
 <button id="gainMode" aria-pressed="false">일간 변동</button><button id="order">평가액 ↓</button></div>
 <div id="tools"><input type="search" id="search" aria-label="종목 검색" placeholder="종목 검색"><button id="clearSearch">지우기</button><select id="currency" aria-label="표시 통화 필터"><option value="">모든 통화</option><option>KRW</option><option>USD</option></select>
 <select aria-label="정렬" id="sort"><option value="value">평가액순</option><option value="day">일간 변동순</option><option value="profit">평가손익순</option><option value="return">평가수익률순</option><option value="name">이름순</option></select></div>
-<p id="positionHint" hidden></p><div id="stockGrid" class="table-wrap"><table aria-label="보유종목 상세"><thead><tr id="stockHead"></tr></thead><tbody id="stockRows"></tbody></table></div>
+<p id="positionHint" hidden></p>
 <div id="holdings"></div>
 <p id="priceNote" hidden>최근 24시간 시세 · 등락률은 전일 마지막 조회가 대비</p>
-<button id="quickAdd">＋ 계좌·종목 등록</button></section></main>
+<button id="quickAdd">＋ 계좌 관리</button></section></main>
 <main id="analysis" hidden>
 <div class="analysisTop">
 <div class="titleLine"><button id="analysisBack" aria-label="자산으로 돌아가기">‹</button><h1 tabindex="-1">조회 기준 <button id="explain" aria-label="계산 기준" aria-expanded="false">ⓘ</button></h1><button id="analysisScope" aria-label="계좌 선택">전체</button></div>
@@ -674,12 +658,9 @@ body:has(#analysis:not([hidden]))>header{display:flex}
 <div hidden id="settings"><section class="card"><h2>로컬 수집</h2><p id="scheduler"></p><p>앱 서버 실행 중 10분 간격으로 잔고를 수집합니다. API 기초잔고가 있는 계좌는 약 1시간마다 잠정 검산합니다. 절전·종료 중에는 수집하지 않습니다.</p></section>
 <section hidden class="card"><h2>JIA 파일 연계</h2><p>보유종목 코드와 확인 평가액 기준 비중, 관심종목을 JSON으로 저장합니다. 개인 및 가족의 투자 정보가 포함될 수 있습니다. 외부 공유 전 확인하세요.</p><button id="download">요약 파일 저장</button>
 <label>리서치 JSON 가져오기 · 기존 메모 전체 교체<input type="file" id="notes" accept=".json"></label><button id="importNotes">로컬에 반영</button><p id="notesMsg"></p></section></div>
-<section id="tx" class="card" hidden><h2>원장 조회</h2>
-<div class="filters"><input type="search" id="txQuery" placeholder="종목명 또는 티커" aria-label="거래 종목"><select id="txKind" aria-label="거래 유형"><option value="">전체 유형</option></select>
-<div class="grid"><label>시작일<input type="date" id="txStart"></label><label>종료일<input type="date" id="txEnd"></label></div>
-<button data-action="list">조회</button></div>
+<section id="tx" class="card" hidden><button id="pickJournal">＋ 수동 거래 등록 · 계좌 선택</button>
 <details id="journalBox" hidden><summary>＋ 수동 거래 등록</summary>
-<p>선택한 계좌의 거래 기록만 저장합니다. 직접 등록한 잔고·예수금과 검산 성과에는 합산하지 않습니다. 금액은 양수로 입력하세요.</p>
+<p>거래 기록만 저장합니다. API 잔고와 수동 잔액, 검산 성과에는 반영되지 않습니다. 금액은 양수로 입력하세요.</p>
 <form id="journalForm">
 <label>거래일<input name="trade" type="date" required></label>
 <label>결제일 (선택)<input name="settlement" type="date"></label>
@@ -692,6 +673,11 @@ body:has(#analysis:not([hidden]))>header{display:flex}
 <label>금액<input name="amount" type="number" step="any" required></label>
 <button type="submit">거래 저장</button><button type="button" id="journalCancel" class="secondary">취소</button>
 </form><p role="status" id="journalMessage"></p></details>
+<div id="adjustBalance" hidden><button id="editStock">보유잔고 수정</button><button id="editCash">예수금 잔액 수정</button></div>
+<h2>원장 조회</h2>
+<div class="filters"><input type="search" id="txQuery" placeholder="종목명 또는 티커" aria-label="거래 종목"><select id="txKind" aria-label="거래 유형"><option value="">전체 유형</option></select>
+<div class="grid"><label>시작일<input type="date" id="txStart"></label><label>종료일<input type="date" id="txEnd"></label></div>
+<button data-action="list">조회</button></div>
 <p id="txBasis"></p><p role="status" id="txStatus"></p>
 <details id="ledgerTools"><summary>동기화 · CSV 가져오기 · 잔고 검산</summary> <button data-action="sync">거래 동기화</button> <button id="txExec" data-action="executions" hidden>토스 체결 조회</button>
 <button id="txAudit" data-action="audit" hidden>반복 거래 재확인</button>
@@ -712,7 +698,7 @@ body:has(#analysis:not([hidden]))>header{display:flex}
 <button data-action="compare">잔고 검산</button><pre id="txReport"></pre></details>
 <div class="table-wrap"><table><thead><tr><th>계좌</th><th>체결·주문·입력일</th><th>결제일(미결제는 예정)</th><th>유형</th><th>종목</th><th>수량</th><th>통화</th><th>금액</th><th>상태</th><th>출처</th></tr></thead><tbody id="txRows"></tbody></table></div></section>
 <div hidden id="portfolioPage">
-<div id="regTabs"><button data-reg="accounts">내 계좌</button><button data-reg="auto">API 연결</button><button data-reg="manual">수동 계좌</button><button data-reg="stocks">종목 입력</button><button data-reg="cash">예수금</button></div>
+<button id="backTx" hidden>‹ 거래내역</button><div id="regTabs"><button data-reg="accounts">내 계좌</button><button data-reg="auto">API 연결</button><button data-reg="manual">수동 계좌</button></div>
 <div id="accountsPanel"><div id="accountPicker" class="surface"></div><div id="accountInfo" class="surface"></div><details id="editBox"><summary>계좌 수정·삭제</summary><section class="card"><h2>계좌 정보 수정·삭제</h2><p>증권사와 등록 방식은 유지됩니다. 계좌 식별값이나 키를 변경하려면 새 값만 입력하세요. 비워 둔 비밀값은 그대로 둡니다. 계좌를 삭제하면 이 Mac의 해당 잔고·원장과 이 계좌가 포함된 전체 일별 기록도 함께 삭제됩니다.</p><form id="editProfileForm" autocomplete="off"><div class="grid"><div><label>계좌</label><select name="id" id="editProfiles"></select><label>프로필 이름</label><input name="label" maxlength="50" required><label>명의자 표시 이름</label><input name="owner_label" maxlength="50"><label>명의자 구분</label><select name="relation"><option value="self">본인</option><option value="family">가족</option></select></div><div><label>새 계좌번호 / accountSeq (변경할 때만)</label><input name="account" autocomplete="off"><label>새 API Key (변경할 때만)</label><input name="key" type="password" autocomplete="off"><label>새 API Secret (변경할 때만)</label><input name="secret" type="password" autocomplete="off"><label><input name="authorized" type="checkbox">가족 명의자 직접 발급·이용 허용 확인</label></div></div><button type="submit">정보 수정</button> <button type="button" class="secondary" id="deleteProfile">계좌 삭제</button></form><div id="editStatus" class="status" role="status"></div></section></details><details><summary>증권사 앱 금액 대조</summary><section class="card"><h2>증권사 앱 금액 대조</h2><p>앱에 표시된 동일 통화·동일 항목의 금액과 기준 시각을 이 Mac에 입력합니다. 조회 시각 차이가 1분을 넘으면 일치로 판정하지 않습니다.</p><form id="comparisonForm" autocomplete="off"><div class="grid"><div><label>계좌</label><select name="profile_id" id="comparisonProfiles"></select><label>대조 항목</label><select name="metric"><option value="securities">종목 평가액</option><option value="account_total">계좌 총평가액</option></select><label>통화</label><select name="currency"><option value="KRW">KRW</option><option value="USD">USD</option></select></div><div><label>증권사 앱 금액</label><input name="amount" type="number" min="0" step="any" required><label>증권사 앱 기준 시각</label><input name="as_of" type="datetime-local" required></div></div><button type="submit">대조값 저장</button></form><div id="comparisonStatus" class="status" role="status"></div></section></details></div>
 <div id="createPanel" hidden><section class="card"><h2>계좌 추가</h2><form id="profileForm" autocomplete="off"><label>증권사·등록 방식</label><select name="broker"><option value="toss">토스증권 API</option><option value="kis">한국투자증권 API</option><option value="esop">우리사주 수동 등록</option><option value="samsung">삼성증권 수동 등록</option><option value="toss_ria">토스증권 RIA 수동 등록</option></select><label>명의자 구분</label><select name="relation"><option value="self">본인</option><option value="family">가족</option></select><label>명의자 표시 이름</label><input name="owner_label" maxlength="50" placeholder="예: 본인 / 배우자"><label>프로필 이름</label><input name="label" maxlength="50" placeholder="예: 내 토스증권" required><div id="environmentGroup"><label>환경</label><select name="environment"><option value="real">실전 계좌</option><option value="paper">모의 계좌 (한국투자증권)</option></select></div><label id="accountLabel">토스증권 accountSeq (모르면 비워두세요)</label><input name="account" placeholder="계좌 식별값" autocomplete="off"><div id="credentialGroup"><label>API Key / Client ID</label><input name="key" type="password" autocomplete="off" placeholder="이 Mac에서 직접 입력"><label>API Secret</label><input name="secret" type="password" autocomplete="off" placeholder="이 Mac에서 직접 입력"></div><label><input name="authorized" type="checkbox"> 가족 명의자가 직접 입력했고, API 이용 시에는 증권사 약관상 공유/위임 허용도 확인함</label><p class="small">수동 등록은 증권사 API를 호출하지 않습니다. 가족 API 프로필은 위 확인 없이는 실제 조회를 막습니다.</p><button type="submit">이 Mac에 저장</button></form><div id="saveStatus" class="status" role="status"></div></section><details id="testBox"><summary>API 연결 검사 · 토스 계좌 선택</summary><section class="card"><h2>조회 연결 확인</h2><label>저장된 프로필</label><select id="profiles"></select><label>조회 항목</label><select id="check"><option value="auth">인증</option><option value="account">계좌 식별</option><option value="holdings">보유종목</option><option value="cash">예수금/잔고 요약</option><option value="kr_price">국내 현재가</option><option value="us_price">미국 현재가</option><option value="fx">USD/KRW 환율</option><option value="orders">주문/체결 내역</option><option value="transactions">거래 내역</option></select><label>종목 코드 (현재가 조회 시)</label><input id="symbol" placeholder="국내 005930 / 미국 AAPL"><label>최대 페이지</label><select id="pages"><option>1</option><option>2</option><option>3</option></select><button id="live" type="button">실제 API 조회</button><p class="hint small">증권사 서버에 조회 전용 요청을 보냅니다. 실제 응답의 값은 가리고 필드·자료형만 표시합니다.</p><div id="checkStatus" class="status" role="status"></div></section><section class="card"><h2>토스증권 계좌 식별값</h2><p>토스증권 프로필을 선택한 뒤 API 계좌 목록을 불러오세요. 계좌번호는 끝 4자리만 표시합니다. 현재 공식 API는 종합매매 계좌만 반환합니다.</p><button type="button" id="loadTossAccounts" class="secondary">토스 계좌 목록 보기</button><div id="tossAccountStatus" class="status" role="status"></div><div id="tossAccounts"></div></section><section class="card"><h2>응답 검사</h2><p id="resultMeta">조회 전입니다.</p><div class="table-wrap"><table><thead><tr><th>필드</th><th>자료형</th><th>단위</th><th>마스킹된 값</th></tr></thead><tbody id="fields"></tbody></table></div></section></details></div>
 <div id="stocksPanel" hidden><section class="card"><h2>수동 보유종목 직접 입력</h2><p>삼성증권·RIA 계좌는 종목코드, 수량, 평균단가만 입력하세요. 같은 계좌에 매매내역 방식을 함께 사용할 수 없습니다. 입력 뒤 두 통화 예수금을 확인하고 계좌 입력 완료를 누르면 등록 계좌의 산출액을 계산합니다.</p><form id="holdingForm" autocomplete="off"><div class="grid"><div><label>수동 계좌</label><select name="profile_id" id="holdingProfiles"></select><label>종목코드</label><input name="symbol" maxlength="16" placeholder="005930 또는 AAPL" required><label>통화</label><select name="currency"><option value="KRW">KRW</option><option value="USD">USD</option></select></div><div><label>보유 수량</label><input name="quantity" type="number" min="0.00000001" step="any" required><label>평균단가</label><input name="average_price" type="number" min="0" step="any" required><label>잔고 확인 시각</label><input name="as_of" type="datetime-local" required></div></div><label id="lotBox" hidden>우리사주 예탁 내역 전체 · 한 줄에 예탁일, 만기일(YYYY-MM-DD), 수량, 담보·인출제한 주수, 취득단가(원), 과세대상 주수<textarea name="lots" rows="4"></textarea>입력 시 수량과 평균단가는 자동 계산되며 해당 종목의 기존 예탁 내역을 교체합니다.</label><button type="submit">보유종목 저장</button> <button type="button" class="secondary" id="confirmManual">전체 입력 확인</button></form><div id="holdingStatus" class="status" role="status"></div><div class="table-wrap"><table><thead><tr><th>계좌</th><th>종목</th><th>통화</th><th>수량</th><th>평균단가</th><th>입력 시각</th><th>관리</th></tr></thead><tbody id="holdingList"></tbody></table></div></section><details><summary>매매내역으로 수동 관리</summary><section class="card"><h2>수동 매매내역 입력</h2><p>수동 등록 계좌의 매수·매도를 입력합니다. 입력한 내역은 이 Mac의 로컬 DB에 저장됩니다. 기존 보유분도 매수 내역으로 입력해야 수량이 맞습니다.</p><form id="tradeForm" autocomplete="off"><div class="grid"><div><label>수동 계좌</label><select name="profile_id" id="manualProfiles"></select><label>매매일</label><input name="trade_date" type="date" required><label>종목코드</label><input name="symbol" maxlength="16" placeholder="005930 또는 AAPL" required><label>매매</label><select name="side"><option value="BUY">매수</option><option value="SELL">매도</option></select></div><div><label>통화</label><select name="currency"><option value="KRW">KRW</option><option value="USD">USD</option></select><label>수량</label><input name="quantity" type="number" min="0.00000001" step="any" required><label>주당 가격</label><input name="price" type="number" min="0" step="any" required><label>수수료</label><input name="fee" type="number" min="0" step="any" value="0" required></div></div><button type="submit">매매내역 저장</button></form><div id="tradeStatus" class="status" role="status"></div><div class="table-wrap"><table><thead><tr><th>계좌</th><th>일자</th><th>종목</th><th>매매</th><th>수량</th><th>가격</th><th>통화</th><th></th></tr></thead><tbody id="tradeList"></tbody></table></div></section></details></div>
