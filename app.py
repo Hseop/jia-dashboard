@@ -7,11 +7,12 @@ import re
 import secrets
 import sqlite3
 import datetime as dt
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
+import manual_book
 from lab import LabError, run_check, CHECKS, token_for, authorized_get, toss_transactions_for_cash, TOSS, kis_foreign_margin, kis_integrated_margin
 from keychain import keychain as mac_keychain
 from portfolio import manual_positions, add_manual_quotes, dec, number
@@ -323,11 +324,13 @@ def save_manual_cash(data):
     value = _nonnegative_amount(data.get("amount", ""))
     at = _client_as_of(data.get("as_of"))
     with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
         profile = db.execute("SELECT mode,broker FROM profiles WHERE id=?", (profile_id,)).fetchone()
         if not profile or not (profile["mode"] == "manual" or profile["mode"] == "api" and profile["broker"] == "toss"):
             raise LabError("수동 계좌 또는 토스 API 계좌만 예수금을 직접 입력할 수 있습니다")
         db.execute("INSERT INTO manual_cash VALUES (?,?,?,?) ON CONFLICT(profile_id,currency) DO UPDATE SET amount=excluded.amount,as_of=excluded.as_of", (profile_id, currency, value, at))
         if profile["mode"] == "manual": db.execute("DELETE FROM manual_confirmed WHERE profile_id=?", (profile_id,))
+        manual_book.balances(db, profile_id)
         db.commit()
     return {"state": "saved_local"}
 
@@ -392,6 +395,7 @@ def save_manual_holding(data):
         db.execute("INSERT INTO manual_holdings VALUES (?,?,?,?,?,?) ON CONFLICT(profile_id,symbol,currency) DO UPDATE SET quantity=excluded.quantity,average_price=excluded.average_price,as_of=excluded.as_of",
                    (profile_id, symbol, currency, quantity, average_price, at))
         db.execute("DELETE FROM manual_confirmed WHERE profile_id=?", (profile_id,))
+        manual_book.balances(db, profile_id)
         db.commit()
     return {"state": "saved_local"}
 
@@ -401,10 +405,12 @@ def delete_manual_holding(data):
     symbol = str(data.get("symbol", "")).strip().upper()
     currency = data.get("currency")
     with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
         if not db.execute("SELECT 1 FROM manual_holdings WHERE profile_id=? AND symbol=? AND currency=?", (profile_id, symbol, currency)).fetchone():
             raise LabError("수동 보유종목을 찾을 수 없습니다")
         db.execute("DELETE FROM manual_holdings WHERE profile_id=? AND symbol=? AND currency=?", (profile_id, symbol, currency))
         db.execute("DELETE FROM manual_confirmed WHERE profile_id=?", (profile_id,))
+        manual_book.balances(db, profile_id)
         db.commit()
     return {"state": "deleted_local"}
 
@@ -490,7 +496,7 @@ def save_broker_app_check(data):
 
 
 def journal(data):
-    """Display-only records for authorized accounts. Never replay against direct holdings."""
+    """Only new, eligible journal entries affect balances. Validate before commit."""
     action = data.get("action")
     pid = data.get("profile", "")
     with connect() as db:
@@ -502,21 +508,31 @@ def journal(data):
                              for owner, key, payload in db.execute("SELECT profile_id,id,payload FROM manual_journal ORDER BY rowid DESC")
                              if owner in ids]}
         db.execute("BEGIN IMMEDIATE")
-        if not db.execute("SELECT 1 FROM profiles WHERE id=? AND authorized=1", (pid,)).fetchone():
+        profile = db.execute("SELECT * FROM profiles WHERE id=? AND authorized=1", (pid,)).fetchone()
+        if not profile:
             raise LabError("권한이 있는 계좌를 선택하세요")
         key = data.get("journal_id")
-        if key and not db.execute("SELECT 1 FROM manual_journal WHERE id=? AND profile_id=?", (key,pid)).fetchone():
-            raise LabError("거래를 다시 조회하세요")
+        applied = manual_book.enabled(profile)
+        if key:
+            old = db.execute("SELECT payload FROM manual_journal WHERE id=? AND profile_id=?", (key,pid)).fetchone()
+            if not old:
+                raise LabError("거래를 다시 조회하세요")
+            applied = applied and bool(json.loads(old[0]).get("applied"))
         if action == "delete" and key:
             db.execute("DELETE FROM manual_journal WHERE id=? AND profile_id=?", (key,pid))
-            return {"deleted": True}
+            if applied:
+                manual_book.balances(db, pid)
+            return {"deleted": True, "applied": applied}
+        if applied and db.execute("SELECT 1 FROM manual_trades WHERE profile_id=?", (pid,)).fetchone():
+            raise LabError("기존 매매내역 방식의 계좌입니다. 직접 잔고와 혼합할 수 없습니다.")
         if action != "save":
             raise LabError("거래 작업을 확인하세요")
         kind = data["kind"]
         unit = data["currency"]
         trade = dt.date.fromisoformat(data["trade"])
         settlement = dt.date.fromisoformat(data["settlement"]) if data.get("settlement") else None
-        if trade > dt.date.today() or settlement and settlement < trade:
+        kst = dt.timezone(dt.timedelta(hours=9))
+        if trade > dt.datetime.now(kst).date() or settlement and settlement < trade:
             raise LabError("거래일과 결제일을 확인하세요")
         symbol = data.get("symbol","").strip().upper()
         stock = kind in ("BUY","SELL")
@@ -535,13 +551,27 @@ def journal(data):
             if min(qty,price)<=0:
                 raise LabError("수량과 단가는 양수여야 합니다")
             row.update(quantity=text(qty),price=text(price),fee=text(fee))
-            net = qty*price*(-1 if kind=="BUY" else 1)-fee
+            with localcontext() as ctx:
+                ctx.prec = 60
+                net = qty*price*(-1 if kind=="BUY" else 1)-fee
         else:
             net = numeric("amount")
             if net<=0:
                 raise LabError("금액은 양수로 입력하세요")
             if kind in ("WITHDRAWAL","FEE","TAX","EXCHANGE_OUT","TRANSFER_OUT"):
                 net = -net
+        if applied:
+            prior = manual_book.entries(db, pid)
+            if prior:
+                start = prior[0]["start"]
+            else:
+                stamps = db.execute("SELECT as_of FROM manual_holdings WHERE profile_id=? UNION ALL "
+                                    "SELECT as_of FROM manual_cash WHERE profile_id=?", (pid, pid))
+                start = max((dt.datetime.fromisoformat(r[0]).astimezone(kst).date().isoformat()
+                             for r in stamps), default="")
+            if str(trade) < start:
+                raise LabError("시작 잔고 이전의 거래는 반영할 수 없습니다. 기준일 " + start)
+            row.update(applied=True, start=start, updated_at=received_at())
         row["amount"] = text(net)
         payload = json.dumps(row,sort_keys=True)
         if key:
@@ -549,7 +579,9 @@ def journal(data):
         else:
             key = secrets.token_hex(12)
             db.execute("INSERT INTO manual_journal VALUES(?,?,?)", (key,pid,payload))
-        return {"journal_id":key}
+        if applied:
+            manual_book.balances(db, pid)
+        return {"journal_id":key, "applied":applied}
 
 
 def add_trade(data):
@@ -576,7 +608,7 @@ def add_trade(data):
               "symbol": symbol, "side": side, "currency": currency,
               **{field: number(value) for field, value in values.items()}}
     with connect() as db:
-        if db.execute("SELECT 1 FROM manual_holdings WHERE profile_id=? LIMIT 1", (profile_id,)).fetchone():
+        if manual_book.entries(db, profile_id) or db.execute("SELECT 1 FROM manual_holdings WHERE profile_id=? LIMIT 1", (profile_id,)).fetchone():
             raise LabError("이 계좌는 직접 잔고 방식입니다. 매매내역과 혼합할 수 없습니다")
         db.execute("INSERT INTO manual_trades VALUES (?,?,?,?,?,?,?,?,?)",
                    tuple(record[field] for field in ("id", "profile_id", "trade_date", "symbol", "side", "quantity", "price", "fee", "currency")))
@@ -661,16 +693,23 @@ def portfolio_data():
                 errors.append({"profile_id": profile["id"], "message": "이전 잔고도 없음"})
     positions = manual_positions(trades)
     with connect() as db:
-        holding_rows = [dict(row) for row in db.execute("SELECT * FROM manual_holdings")]
-        lot_cost = {(pid,symbol,"KRW"): Decimal(cost) for pid,symbol,cost in db.execute(
-            "SELECT profile_id,symbol,sum(quantity*unit_cost) FROM esop_lots GROUP BY profile_id,symbol")}
-        cash_rows_all = [dict(row) for row in db.execute("SELECT * FROM manual_cash")]
+        db.execute("BEGIN")
+        holding_rows, cash_rows_all, traded = [], [], set()
+        for profile in profiles:
+            if profile["mode"] == "manual":
+                holdings, cash = manual_book.balances(db, profile["id"])
+                traded.update((profile["id"], r["currency"]) for r in manual_book.entries(db, profile["id"])
+                              if r["kind"] in ("BUY", "SELL"))
+                holding_rows.extend(holdings)
+                cash_rows_all.extend(cash)
+            elif profile["broker"] == "toss":
+                cash_rows_all.extend(dict(r) for r in db.execute(
+                    "SELECT * FROM manual_cash WHERE profile_id=?", (profile["id"],)))
         manual_confirmed = {row[0]: row[1] for row in db.execute("SELECT profile_id,as_of FROM manual_confirmed")}
     for row in holding_rows:
-        quantity, average = amount(row["quantity"]), amount(row["average_price"])
         positions.append({"profile_id": row["profile_id"], "symbol": row["symbol"], "currency": row["currency"],
                           "quantity": row["quantity"], "average_price": row["average_price"],
-                          "cost": text(lot_cost.get((row["profile_id"],row["symbol"],row["currency"]), quantity * average)), "market_value": None, "last_price": None,
+                          "cost": row["cost"], "market_value": None, "last_price": None,
                           "source": "manual", "input_as_of": row["as_of"]})
     cash_by_profile = {}
     for row in cash_rows_all:
@@ -728,14 +767,16 @@ def portfolio_data():
                 row["balance_status"] = "needs_confirmation"
             row["unrealized_pl"] = text(amount(row["market_value"]) - amount(row["cost"])) if row.get("market_value") is not None else None
         cash_rows = cash_by_profile.get(profile["id"], {})
-        fresh_cash = {c: c in cash_rows and recent_manual_input(cash_rows[c]["as_of"]) for c in ("KRW", "USD")}
-        securities = {c: _summary(rows, c) if confirmed or any(r["currency"] == c for r in rows) else
+        fresh_cash = {c: c in cash_rows and cash_rows[c]["amount"] is not None and (persistent or recent_manual_input(cash_rows[c]["as_of"])) for c in ("KRW", "USD")}
+        securities = {c: _summary(rows, c) if confirmed or (profile["id"], c) in traded or any(r["currency"] == c for r in rows) else
                       {"observed": None, "broker_reported": None, "difference": None, "status": "unverified"} for c in ("KRW", "USD")}
         snapshots.append({"profile_id": profile["id"], "broker": profile["broker"], "source": "manual", "as_of": at,
                           "positions": rows, "securities": securities,
                           "cash": {c: {"amount": cash_rows[c]["amount"] if fresh_cash[c] else None,
                                        "reference_amount": cash_rows[c]["amount"] if c in cash_rows and not fresh_cash[c] else None,
-                                       "status": "entered" if fresh_cash[c] else "needs_confirmation" if c in cash_rows else "unavailable",
+                                       "status": "entered" if fresh_cash[c] else "needs_confirmation" if cash_rows.get(c, {}).get("amount") is not None else "unavailable",
+                                       "opening": cash_rows.get(c, {}).get("opening"), "change": cash_rows.get(c, {}).get("change"),
+                                       "last_trade": cash_rows.get(c, {}).get("last_trade"),
                                        "source": "manual_cash", "as_of": cash_rows[c]["as_of"] if c in cash_rows else None} for c in ("KRW", "USD")},
                           "buying_power": {c: {"amount": None} for c in ("KRW", "USD")},
                           "broker_total": {"KRW": None, "USD": None},

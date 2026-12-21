@@ -516,16 +516,72 @@ body:has(#company:not([hidden])) #fresh{display:none}
 #company a{color:var(--accent);font-size:13px;white-space:nowrap}
 #company input{min-width:0;flex:1}
 #company select{max-width:43%}
-#companies details{border-bottom:1px solid var(--edge);margin:0;padding:0}
+#companies>details{border-bottom:1px solid var(--edge);margin:0;padding:0}
 #companies summary{display:grid;grid-template-columns:1fr auto;align-items:center;gap:6px 12px;padding:17px 0}
 #companies summary :nth-child(even){text-align:right}
-#companies details[open]{background:var(--panel);border-radius:16px;padding:0 14px 14px;margin:8px 0;border:none}
+#companies>details[open]{background:var(--panel);border-radius:16px;padding:0 14px 14px;margin:8px 0;border:none}
 #companies .pair{font-size:14px;padding:7px 0;color:var(--dim)}
 #companies b{color:var(--fg);font-weight:600}
 #companies h3{font-size:13px;color:var(--accent);margin:18px 0 6px}
 #pickJournal,#tx #journalBox{width:100%;box-sizing:border-box;margin:0 0 15px;background:var(--soft);color:var(--accent);border-radius:14px}
 #adjustBalance{display:flex;gap:8px;margin-bottom:16px}
 #adjustBalance button{flex:1;color:var(--fg);background:var(--bg);font-size:13px}
+
+:root:not(.light){--bg:#10131b;--panel:#191e29;--soft:#252e42;--edge:#2b3344;--fg:#f2f5fc;--dim:#a9b6cc;--accent:#a4baff;--plus:#ff7186;--minus:#70b4ff}
+:root.light{--bg:#f4f6fb;--panel:#fff;--soft:#e9efff;--fg:#172136;--dim:#5b6983;--edge:#dfe6f0;--accent:#405aca;--plus:#cf3450;--minus:#1266cb}
+body,button,input,select{font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo",system-ui,sans-serif;font-variant-numeric:tabular-nums}
+#brand{font-size:22px;letter-spacing:-.04em}
+#pageTitle{font-size:21px;letter-spacing:-.04em}
+#pageHeading{margin:10px 0 16px}
+#choose{background:var(--soft);padding:7px 11px;border-radius:20px;font-weight:600}
+#dock{padding-top:3px}
+#dock button{font-weight:550;gap:5px}
+#dock button[aria-pressed=true]{font-weight:720}
+#dock button[aria-pressed=true] svg{transform:translateY(-2px)}
+.switcher{display:flex;background:var(--soft);padding:4px;border-radius:13px;gap:2px}
+#drawer .switcher button,#companies .switcher button{display:flex;justify-content:center;align-items:center;border:none;flex:1;background:none;color:var(--dim);min-width:0;margin:0;padding:10px 4px;font-size:13px;font-weight:600;border-radius:10px}
+#drawer .switcher button[aria-pressed=true],#companies .switcher button[aria-pressed=true]{color:var(--accent);background:var(--panel)}
+#scopeTabs{margin:0 14px 12px}
+#scopes .emblem{background:var(--soft);color:var(--accent);border-radius:12px}
+#scopes [aria-pressed=true] .emblem{background:var(--accent);color:var(--bg)}
+#scopes>div:has([aria-pressed=true]) span{font-weight:700}
+#companies>details[open]>summary{border-bottom:0}
+#companies>details>summary small:last-child:after{content:" ⌄"}
+#companies>details[open]>summary small:last-child:after{content:" ⌃"}
+#drawer #scopes span{color:var(--fg);font-weight:600;font-size:14px}
+#scopes small{font-size:10px;color:var(--dim)}
+#scopes strong{font-size:15px}
+#scopes>div{padding:8px 10px}
+#scopes>div:has([aria-pressed=true]) strong{color:var(--accent)}
+#bookCash:not(:empty){margin:0 0 16px}
+#bookCash .pair{font-size:14px;padding:8px 0 4px}
+#bookCash small,#bookCash p,#journalPolicy{color:var(--dim);font-size:12px;line-height:1.6}
+#bookCash strong{font-size:14px}
+#tradePreview{grid-column:1/-1;text-align:right;font-size:14px;color:var(--accent);font-weight:650}
+#tradePreview:empty{display:none}
+#companies>details{scroll-margin-top:70px}
+#companies>details>summary b{font-size:17px;letter-spacing:-.02em;overflow-wrap:anywhere}
+#companies>details>summary b.up{color:var(--plus)}
+#companies>details>summary b.down{color:var(--minus)}
+#companies .indicatorGroup{background:none;border-radius:0;border:0;border-top:1px solid var(--edge);margin:0;padding:0 0 4px}
+#companies .indicatorGroup>summary{font-size:14px;font-weight:650;color:var(--fg);padding:14px 0}
+.indicatorGroup summary:after{content:'＋';color:var(--dim)}
+.indicatorGroup[open] summary:after{content:'−'}
+#companies .indicatorGroup .pair{font-size:13px;gap:16px;align-items:flex-start}
+#companies .indicatorGroup span{flex:none}
+#companies .indicatorGroup b{text-align:right;overflow-wrap:anywhere;line-height:1.5}
+.forecast .plot{display:grid;gap:14px;padding:20px 0}
+.plotLine{display:grid;grid-template-columns:65px 1fr minmax(51px,auto);gap:10px;align-items:center;font-size:12px;color:var(--dim)}
+#companies .plotLine canvas{width:100%;min-width:0;height:11px;background:var(--soft);border-radius:4px}
+.plotLine strong{color:var(--fg);font-size:14px;text-align:right}
+@media(prefers-reduced-motion:no-preference){
+ button,#dock svg,summary{transition:background-color .16s,color .16s,transform .16s}
+ button:active{transform:scale(.975)}
+ @keyframes arrive{from{opacity:.5;transform:translateY(5px)}}
+ @keyframes slideIn{from{transform:translateX(-45px);opacity:.5}}
+ #drawer[open]{animation:slideIn .18s ease-out}
+ #company:not([hidden]),#positions:not([hidden]),#tx:not([hidden]),#overview:not([hidden]),.forecast .plotLine,#bookCash .pair,#composition[open] #mixPage{animation:arrive .18s ease-out}
+}
 </style></head><body>
 <header>
 <button id="brand" aria-label="JIA 자산 홈"><span>JIA</span></button>
@@ -543,7 +599,9 @@ body:has(#company:not([hidden])) #fresh{display:none}
 </nav>
 </header>
 <dialog id="drawer" aria-label="계좌"><h2>계좌<button id="closeDrawer" aria-label="닫기">×</button></h2>
-<div id="scopes"></div>
+<div id="scopeTabs" class="switcher" role="group" aria-label="계좌 분류">
+<button data-level="account">계좌</button><button data-level="owner">명의자</button><button data-level="broker">증권사</button>
+</div><div id="scopes"></div>
 <footer><button id="returns"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19L19 5 M8 7a2.5 2.5 0 1 1 -5 0a2.5 2.5 0 1 1 5 0 M21 17a2.5 2.5 0 1 1 -5 0a2.5 2.5 0 1 1 5 0"/></svg>계좌별 수익률</button><button id="manage"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7H20 M4 17H20 M8 4V10 M16 14V20"/></svg>계좌 관리</button><button id="createAccount"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4V20 M4 12H20"/></svg>계좌 추가</button></footer>
 </dialog>
 <div id="dock" role="navigation" aria-label="주 메뉴"><button data-go="overview"><svg class="" viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10V5a1 1 0 0 1 1-1h5v6zM14 4h5a1 1 0 0 1 1 1v5h-6zM4 14h6v6H5a1 1 0 0 1-1-1zM14 14h6v5a1 1 0 0 1-1 1h-5z"/></svg>자산</button>
@@ -660,7 +718,7 @@ body:has(#company:not([hidden])) #fresh{display:none}
 <label>리서치 JSON 가져오기 · 기존 메모 전체 교체<input type="file" id="notes" accept=".json"></label><button id="importNotes">로컬에 반영</button><p id="notesMsg"></p></section></div>
 <section id="tx" class="card" hidden><button id="pickJournal">＋ 수동 거래 등록 · 계좌 선택</button>
 <details id="journalBox" hidden><summary>＋ 수동 거래 등록</summary>
-<p>거래 기록만 저장합니다. API 잔고와 수동 잔액, 검산 성과에는 반영되지 않습니다. 금액은 양수로 입력하세요.</p>
+<p id="journalPolicy"></p>
 <form id="journalForm">
 <label>거래일<input name="trade" type="date" required></label>
 <label>결제일 (선택)<input name="settlement" type="date"></label>
@@ -671,9 +729,9 @@ body:has(#company:not([hidden])) #fresh{display:none}
 <label>체결 단가<input name="price" type="number" step="any" required></label>
 <label>수수료<input name="fee" type="number" step="any" value="0" required></label>
 <label>금액<input name="amount" type="number" step="any" required></label>
-<button type="submit">거래 저장</button><button type="button" id="journalCancel" class="secondary">취소</button>
+<output id="tradePreview" aria-live="polite"></output><button type="submit">거래 저장</button><button type="button" id="journalCancel" class="secondary">취소</button>
 </form><p role="status" id="journalMessage"></p></details>
-<div id="adjustBalance" hidden><button id="editStock">보유잔고 수정</button><button id="editCash">예수금 잔액 수정</button></div>
+<div id="bookCash"></div><div id="adjustBalance" hidden><button id="editStock">보유잔고 수정</button><button id="editCash">예수금 잔액 수정</button></div>
 <h2>원장 조회</h2>
 <div class="filters"><input type="search" id="txQuery" placeholder="종목명 또는 티커" aria-label="거래 종목"><select id="txKind" aria-label="거래 유형"><option value="">전체 유형</option></select>
 <div class="grid"><label>시작일<input type="date" id="txStart"></label><label>종료일<input type="date" id="txEnd"></label></div>
@@ -701,6 +759,6 @@ body:has(#company:not([hidden])) #fresh{display:none}
 <button id="backTx" hidden>‹ 거래내역</button><div id="regTabs"><button data-reg="accounts">내 계좌</button><button data-reg="auto">API 연결</button><button data-reg="manual">수동 계좌</button></div>
 <div id="accountsPanel"><div id="accountPicker" class="surface"></div><div id="accountInfo" class="surface"></div><details id="editBox"><summary>계좌 수정·삭제</summary><section class="card"><h2>계좌 정보 수정·삭제</h2><p>증권사와 등록 방식은 유지됩니다. 계좌 식별값이나 키를 변경하려면 새 값만 입력하세요. 비워 둔 비밀값은 그대로 둡니다. 계좌를 삭제하면 이 Mac의 해당 잔고·원장과 이 계좌가 포함된 전체 일별 기록도 함께 삭제됩니다.</p><form id="editProfileForm" autocomplete="off"><div class="grid"><div><label>계좌</label><select name="id" id="editProfiles"></select><label>프로필 이름</label><input name="label" maxlength="50" required><label>명의자 표시 이름</label><input name="owner_label" maxlength="50"><label>명의자 구분</label><select name="relation"><option value="self">본인</option><option value="family">가족</option></select></div><div><label>새 계좌번호 / accountSeq (변경할 때만)</label><input name="account" autocomplete="off"><label>새 API Key (변경할 때만)</label><input name="key" type="password" autocomplete="off"><label>새 API Secret (변경할 때만)</label><input name="secret" type="password" autocomplete="off"><label><input name="authorized" type="checkbox">가족 명의자 직접 발급·이용 허용 확인</label></div></div><button type="submit">정보 수정</button> <button type="button" class="secondary" id="deleteProfile">계좌 삭제</button></form><div id="editStatus" class="status" role="status"></div></section></details><details><summary>증권사 앱 금액 대조</summary><section class="card"><h2>증권사 앱 금액 대조</h2><p>앱에 표시된 동일 통화·동일 항목의 금액과 기준 시각을 이 Mac에 입력합니다. 조회 시각 차이가 1분을 넘으면 일치로 판정하지 않습니다.</p><form id="comparisonForm" autocomplete="off"><div class="grid"><div><label>계좌</label><select name="profile_id" id="comparisonProfiles"></select><label>대조 항목</label><select name="metric"><option value="securities">종목 평가액</option><option value="account_total">계좌 총평가액</option></select><label>통화</label><select name="currency"><option value="KRW">KRW</option><option value="USD">USD</option></select></div><div><label>증권사 앱 금액</label><input name="amount" type="number" min="0" step="any" required><label>증권사 앱 기준 시각</label><input name="as_of" type="datetime-local" required></div></div><button type="submit">대조값 저장</button></form><div id="comparisonStatus" class="status" role="status"></div></section></details></div>
 <div id="createPanel" hidden><section class="card"><h2>계좌 추가</h2><form id="profileForm" autocomplete="off"><label>증권사·등록 방식</label><select name="broker"><option value="toss">토스증권 API</option><option value="kis">한국투자증권 API</option><option value="esop">우리사주 수동 등록</option><option value="samsung">삼성증권 수동 등록</option><option value="toss_ria">토스증권 RIA 수동 등록</option></select><label>명의자 구분</label><select name="relation"><option value="self">본인</option><option value="family">가족</option></select><label>명의자 표시 이름</label><input name="owner_label" maxlength="50" placeholder="예: 본인 / 배우자"><label>프로필 이름</label><input name="label" maxlength="50" placeholder="예: 내 토스증권" required><div id="environmentGroup"><label>환경</label><select name="environment"><option value="real">실전 계좌</option><option value="paper">모의 계좌 (한국투자증권)</option></select></div><label id="accountLabel">토스증권 accountSeq (모르면 비워두세요)</label><input name="account" placeholder="계좌 식별값" autocomplete="off"><div id="credentialGroup"><label>API Key / Client ID</label><input name="key" type="password" autocomplete="off" placeholder="이 Mac에서 직접 입력"><label>API Secret</label><input name="secret" type="password" autocomplete="off" placeholder="이 Mac에서 직접 입력"></div><label><input name="authorized" type="checkbox"> 가족 명의자가 직접 입력했고, API 이용 시에는 증권사 약관상 공유/위임 허용도 확인함</label><p class="small">수동 등록은 증권사 API를 호출하지 않습니다. 가족 API 프로필은 위 확인 없이는 실제 조회를 막습니다.</p><button type="submit">이 Mac에 저장</button></form><div id="saveStatus" class="status" role="status"></div></section><details id="testBox"><summary>API 연결 검사 · 토스 계좌 선택</summary><section class="card"><h2>조회 연결 확인</h2><label>저장된 프로필</label><select id="profiles"></select><label>조회 항목</label><select id="check"><option value="auth">인증</option><option value="account">계좌 식별</option><option value="holdings">보유종목</option><option value="cash">예수금/잔고 요약</option><option value="kr_price">국내 현재가</option><option value="us_price">미국 현재가</option><option value="fx">USD/KRW 환율</option><option value="orders">주문/체결 내역</option><option value="transactions">거래 내역</option></select><label>종목 코드 (현재가 조회 시)</label><input id="symbol" placeholder="국내 005930 / 미국 AAPL"><label>최대 페이지</label><select id="pages"><option>1</option><option>2</option><option>3</option></select><button id="live" type="button">실제 API 조회</button><p class="hint small">증권사 서버에 조회 전용 요청을 보냅니다. 실제 응답의 값은 가리고 필드·자료형만 표시합니다.</p><div id="checkStatus" class="status" role="status"></div></section><section class="card"><h2>토스증권 계좌 식별값</h2><p>토스증권 프로필을 선택한 뒤 API 계좌 목록을 불러오세요. 계좌번호는 끝 4자리만 표시합니다. 현재 공식 API는 종합매매 계좌만 반환합니다.</p><button type="button" id="loadTossAccounts" class="secondary">토스 계좌 목록 보기</button><div id="tossAccountStatus" class="status" role="status"></div><div id="tossAccounts"></div></section><section class="card"><h2>응답 검사</h2><p id="resultMeta">조회 전입니다.</p><div class="table-wrap"><table><thead><tr><th>필드</th><th>자료형</th><th>단위</th><th>마스킹된 값</th></tr></thead><tbody id="fields"></tbody></table></div></section></details></div>
-<div id="stocksPanel" hidden><section class="card"><h2>수동 보유종목 직접 입력</h2><p>삼성증권·RIA 계좌는 종목코드, 수량, 평균단가만 입력하세요. 같은 계좌에 매매내역 방식을 함께 사용할 수 없습니다. 입력 뒤 두 통화 예수금을 확인하고 계좌 입력 완료를 누르면 등록 계좌의 산출액을 계산합니다.</p><form id="holdingForm" autocomplete="off"><div class="grid"><div><label>수동 계좌</label><select name="profile_id" id="holdingProfiles"></select><label>종목코드</label><input name="symbol" maxlength="16" placeholder="005930 또는 AAPL" required><label>통화</label><select name="currency"><option value="KRW">KRW</option><option value="USD">USD</option></select></div><div><label>보유 수량</label><input name="quantity" type="number" min="0.00000001" step="any" required><label>평균단가</label><input name="average_price" type="number" min="0" step="any" required><label>잔고 확인 시각</label><input name="as_of" type="datetime-local" required></div></div><label id="lotBox" hidden>우리사주 예탁 내역 전체 · 한 줄에 예탁일, 만기일(YYYY-MM-DD), 수량, 담보·인출제한 주수, 취득단가(원), 과세대상 주수<textarea name="lots" rows="4"></textarea>입력 시 수량과 평균단가는 자동 계산되며 해당 종목의 기존 예탁 내역을 교체합니다.</label><button type="submit">보유종목 저장</button> <button type="button" class="secondary" id="confirmManual">전체 입력 확인</button></form><div id="holdingStatus" class="status" role="status"></div><div class="table-wrap"><table><thead><tr><th>계좌</th><th>종목</th><th>통화</th><th>수량</th><th>평균단가</th><th>입력 시각</th><th>관리</th></tr></thead><tbody id="holdingList"></tbody></table></div></section><details><summary>매매내역으로 수동 관리</summary><section class="card"><h2>수동 매매내역 입력</h2><p>수동 등록 계좌의 매수·매도를 입력합니다. 입력한 내역은 이 Mac의 로컬 DB에 저장됩니다. 기존 보유분도 매수 내역으로 입력해야 수량이 맞습니다.</p><form id="tradeForm" autocomplete="off"><div class="grid"><div><label>수동 계좌</label><select name="profile_id" id="manualProfiles"></select><label>매매일</label><input name="trade_date" type="date" required><label>종목코드</label><input name="symbol" maxlength="16" placeholder="005930 또는 AAPL" required><label>매매</label><select name="side"><option value="BUY">매수</option><option value="SELL">매도</option></select></div><div><label>통화</label><select name="currency"><option value="KRW">KRW</option><option value="USD">USD</option></select><label>수량</label><input name="quantity" type="number" min="0.00000001" step="any" required><label>주당 가격</label><input name="price" type="number" min="0" step="any" required><label>수수료</label><input name="fee" type="number" min="0" step="any" value="0" required></div></div><button type="submit">매매내역 저장</button></form><div id="tradeStatus" class="status" role="status"></div><div class="table-wrap"><table><thead><tr><th>계좌</th><th>일자</th><th>종목</th><th>매매</th><th>수량</th><th>가격</th><th>통화</th><th></th></tr></thead><tbody id="tradeList"></tbody></table></div></section></details></div>
-<div id="cashPanel" hidden><section class="card"><h2>계좌별 수동 예수금</h2><p>삼성증권·RIA 계좌와 토스 API 계좌의 앱 화면에서 확인한 예수금을 통화별로 입력합니다. 토스 API 매수가능금액과는 별개입니다. 0도 실제 확인했을 때만 입력하세요. 토스 계좌는 이후 매매·환전·입출금이 확인되면 합계에서 제외하고 재입력을 요청합니다. 수동 계좌의 입력값은 24시간 뒤 재확인이 필요합니다.</p><form id="cashForm" autocomplete="off"><div class="grid"><div><label>계좌</label><select name="profile_id" id="manualCashProfiles"></select><label>통화</label><select name="currency"><option value="KRW">KRW</option><option value="USD">USD</option></select></div><div><label>예수금</label><input name="amount" type="number" min="0" step="any" required><label>증권사 앱 기준 시각</label><input name="as_of" type="datetime-local" required></div></div><button type="submit">현금 잔고 저장</button></form><div id="cashStatus" class="status" role="status"></div></section></div>
+<div id="stocksPanel" hidden><section class="card"><h2>시작 보유잔고</h2><p>삼성증권·우리사주는 이 수량과 평균단가에 거래내역을 더해 계산합니다. 거래 후 잔고를 중복 입력하지 마세요. 우리사주 예탁 내역은 시작 기준으로 유지됩니다.</p><p>삼성증권·RIA 계좌는 종목코드, 수량, 평균단가만 입력하세요. 같은 계좌에 매매내역 방식을 함께 사용할 수 없습니다. 입력 뒤 두 통화 예수금을 확인하고 계좌 입력 완료를 누르면 등록 계좌의 산출액을 계산합니다.</p><form id="holdingForm" autocomplete="off"><div class="grid"><div><label>수동 계좌</label><select name="profile_id" id="holdingProfiles"></select><label>종목코드</label><input name="symbol" maxlength="16" placeholder="005930 또는 AAPL" required><label>통화</label><select name="currency"><option value="KRW">KRW</option><option value="USD">USD</option></select></div><div><label>보유 수량</label><input name="quantity" type="number" min="0.00000001" step="any" required><label>평균단가</label><input name="average_price" type="number" min="0" step="any" required><label>잔고 확인 시각</label><input name="as_of" type="datetime-local" required></div></div><label id="lotBox" hidden>우리사주 예탁 내역 전체 · 한 줄에 예탁일, 만기일(YYYY-MM-DD), 수량, 담보·인출제한 주수, 취득단가(원), 과세대상 주수<textarea name="lots" rows="4"></textarea>입력 시 수량과 평균단가는 자동 계산되며 해당 종목의 기존 예탁 내역을 교체합니다.</label><button type="submit">보유종목 저장</button> <button type="button" class="secondary" id="confirmManual">전체 입력 확인</button></form><div id="holdingStatus" class="status" role="status"></div><div class="table-wrap"><table><thead><tr><th>계좌</th><th>종목</th><th>통화</th><th>수량</th><th>평균단가</th><th>입력 시각</th><th>관리</th></tr></thead><tbody id="holdingList"></tbody></table></div></section><details><summary>매매내역으로 수동 관리</summary><section class="card"><h2>수동 매매내역 입력</h2><p>수동 등록 계좌의 매수·매도를 입력합니다. 입력한 내역은 이 Mac의 로컬 DB에 저장됩니다. 기존 보유분도 매수 내역으로 입력해야 수량이 맞습니다.</p><form id="tradeForm" autocomplete="off"><div class="grid"><div><label>수동 계좌</label><select name="profile_id" id="manualProfiles"></select><label>매매일</label><input name="trade_date" type="date" required><label>종목코드</label><input name="symbol" maxlength="16" placeholder="005930 또는 AAPL" required><label>매매</label><select name="side"><option value="BUY">매수</option><option value="SELL">매도</option></select></div><div><label>통화</label><select name="currency"><option value="KRW">KRW</option><option value="USD">USD</option></select><label>수량</label><input name="quantity" type="number" min="0.00000001" step="any" required><label>주당 가격</label><input name="price" type="number" min="0" step="any" required><label>수수료</label><input name="fee" type="number" min="0" step="any" value="0" required></div></div><button type="submit">매매내역 저장</button></form><div id="tradeStatus" class="status" role="status"></div><div class="table-wrap"><table><thead><tr><th>계좌</th><th>일자</th><th>종목</th><th>매매</th><th>수량</th><th>가격</th><th>통화</th><th></th></tr></thead><tbody id="tradeList"></tbody></table></div></section></details></div>
+<div id="cashPanel" hidden><section class="card"><h2>계좌별 수동 예수금</h2><p>통화별로 증권사 앱에서 확인한 금액만 입력하세요. 토스 API 매수가능금액과는 별개입니다. 0도 실제 확인했을 때만 입력하세요. 토스 계좌는 이후 매매·환전·입출금이 확인되면 합계에서 제외하고 재입력을 요청합니다. 삼성증권·우리사주는 첫 수동 거래 전의 시작 예수금을 입력하세요. 저장한 모든 거래가 이 금액에 다시 반영됩니다. 토스 RIA는 24시간 후 재확인이 필요합니다.</p><form id="cashForm" autocomplete="off"><div class="grid"><div><label>계좌</label><select name="profile_id" id="manualCashProfiles"></select><label>통화</label><select name="currency"><option value="KRW">KRW</option><option value="USD">USD</option></select></div><div><label>예수금</label><input name="amount" type="number" min="0" step="any" required><label>증권사 앱 기준 시각</label><input name="as_of" type="datetime-local" required></div></div><button type="submit">현금 잔고 저장</button></form><div id="cashStatus" class="status" role="status"></div></section></div>
 </div><div hidden id="portfolio"><section class="card"><h2>통합 포트폴리오</h2><p>화면을 열면 조회하고, 화면이 보이는 동안 10분마다 갱신합니다. API 잔고와 수동 보유종목·매매내역을 계좌별로 합칩니다. 수동 시세와 환율을 조회할 수 없는 종목은 미확인으로 표시합니다.</p><button type="button" id="loadPortfolio">지금 새로고침</button><div id="portfolioStatus" class="status" role="status"></div><div id="portfolioTotals" class="summary-grid"></div><label>계좌 필터</label><select id="portfolioFilter"><option value="">전체 계좌</option></select><div class="table-wrap"><table><thead><tr><th>계좌</th><th>조회 상태</th><th>기준 시각</th><th>종목 평가액 검산</th><th>현금·출처</th><th>계좌 총액 검산</th><th>앱 화면 대조</th><th>미확인 항목</th></tr></thead><tbody id="portfolioAccounts"></tbody></table></div><h3>명의자·증권사별 집계</h3><div class="table-wrap"><table><thead><tr><th>구분</th><th>대상</th><th>종목 KRW</th><th>종목 USD</th><th>현금 KRW</th><th>현금 USD</th><th>전체 순자산 KRW</th><th>상태</th></tr></thead><tbody id="portfolioGroups"></tbody></table></div><h3>보유종목</h3><div class="table-wrap"><table><thead><tr><th>계좌</th><th>수량 출처</th><th>종목</th><th>수량</th><th>평균 취득가</th><th>현재가·출처</th><th>평가금액</th><th>평가손익</th><th>종목 비중</th><th>통화</th><th>기준 시각</th></tr></thead><tbody id="positionList"></tbody></table></div><p class="small">매수가능금액과 미결제금액은 현금에 더하지 않습니다. 지난 결과는 현재 합계에서 제외합니다. 산출액은 증권사 앱과 대조하기 전까지 검증값이 아닙니다.</p></section></div><script src="/app.js"></script></body></html>

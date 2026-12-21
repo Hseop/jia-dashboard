@@ -231,15 +231,53 @@ function journalFields(){
     field.disabled=field.parentNode.hidden=key==='amount'?stock:!stock;
   }
 }
-journalForm.elements.kind.onchange=journalFields;
+function standingAccount(p){
+  return p?.mode==='manual'&&['samsung','esop'].includes(p.broker);
+}
+function previewTrade(){
+  const f=journalForm.elements,kind=f.kind.value,unit=f.currency.value;
+  const stock=['BUY','SELL'].includes(kind);
+  const out=['BUY','WITHDRAWAL','EXCHANGE_OUT','FEE','TAX','TRANSFER_OUT'].includes(kind);
+  const gross=stock?Number(f.quantity.value)*Number(f.price.value):Number(f.amount.value);
+  const delta=(out?-gross:gross)-(stock?Number(f.fee.value):0);
+  status('tradePreview',gross>0&&Number.isFinite(delta)?'거래 순액   '+(delta>0?'+':'')+amountText(delta,8)+' '+unit:'');
+}
+journalForm.oninput=previewTrade;
+journalForm.elements.kind.onchange=()=>{journalFields();previewTrade()};
+function drawBookCash(){
+  const box=txEl('bookCash'),p=profileRows[scope()];
+  box.replaceChildren();
+  if(!p?.authorized)return;
+  const a=portfolioCache?.accounts.find(a=>a.profile_id===scope());
+  if(!a||a.stale){box.append(node('p','최신 잔고 조회 대기'));return}
+  const manual=standingAccount(p);
+  for(const c of ['KRW','USD']){
+    const item=a.cash[c],line=node('div',''),value=total(cashAmounts([a],c));
+    const source=manual?'수동':item?.status==='entered'?'앱 대조':'API';
+    line.className='pair';
+    line.append(node('span',c+' 예수금'),node('strong',value==null?'미확인':amountText(value,8)+' · '+source));
+    box.append(line);
+    if(manual){
+      const delta=Number(item?.change||0);
+      const start=item?.opening==null?'시작 잔액 미입력':'시작 '+amountText(item.opening,8)+' ('+
+        new Date(item.as_of).toLocaleDateString('sv-SE',{timeZone:'Asia/Seoul'})+')';
+      box.append(node('small',start+'  ·  거래 증감 '+(delta>0?'+':'')+amountText(delta,8)));
+    }
+  }
+  if(p.mode==='api'&&p.broker==='toss')box.append(node('p','토스 API는 매수가능액만 제공합니다. 예수금은 증권사 앱에서 확인한 뒤 아래에서 입력하세요.'));
+}
+
 function editJournal(row){
   journalForm.reset();
   journalForm.dataset.key=row?.journal_id||'';
+  const p=profileRows[scope()],applies=standingAccount(p)&&(!row||row.applied);
+  if(p?.broker==='esop')journalForm.elements.currency.value='KRW';
+  status('journalPolicy',applies?'거래일 순으로 보유량과 예수금에 반영합니다. 같은 날은 입력 순서이며 매수 수수료는 평단에 포함됩니다. 시작 잔고에 포함된 거래는 제외하세요.':'기록 전용 · 잔고와 검산 성과에 합산하지 않습니다.');
   journalForm.elements.trade.value=new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Seoul'});
   if(row)for(const field of journalForm.elements){
     if(row[field.name]!=null)field.value=field.name==='amount'?String(row.amount).replace(/^-/,''):row[field.name];
   }
-  journalFields();
+  journalFields();previewTrade();
   status('journalMessage','');
   journalBox.open=!!row;
   journalBox.querySelector('summary').textContent=(row?'거래 수정':'＋ 수동 거래 등록')+' · '+scopeLabel();
@@ -252,7 +290,11 @@ async function submitJournal(payload){
   submit.disabled=true;
   const profile=scope();
   try{
-    await api('/api/journal',{...payload,profile});
+    const result=await api('/api/journal',{...payload,profile});
+    if(result.applied){
+      status('txStatus','잔고 갱신 중…');
+      loadPortfolio();
+    }
     if(profile!==scope())return;
     editJournal(null);
     await ledgerAction('list');
@@ -280,7 +322,7 @@ function renderTransactions(){
       const edit=node('button','수정'),remove=node('button','삭제');
       edit.onclick=()=>editJournal(r);
       remove.className='secondary';
-      remove.onclick=()=>{if(confirm('선택한 수동 거래 기록을 삭제할까요?'))submitJournal({action:'delete',journal_id:r.journal_id})};
+      remove.onclick=()=>{if(confirm(r.applied?'거래를 삭제하고 보유잔고와 예수금을 다시 계산할까요?':'선택한 수동 거래 기록을 삭제할까요?'))submitJournal({action:'delete',journal_id:r.journal_id})};
       cell.append(node('br',''),edit,remove);
     }
   }
@@ -289,7 +331,7 @@ function renderTransactions(){
 }
 txEl('txQuery').oninput=txEl('txKind').onchange=renderTransactions;
 txEl('pickJournal').onclick=()=>{
-  txEl('choose').click();
+  txEl('choose').click();txEl('scopeTabs').firstElementChild.click();
   drawer.addEventListener('close',()=>{
     if(!txEl('tx').hidden&&!journalBox.hidden)journalBox.open=true;
   },{once:true});
@@ -310,6 +352,9 @@ for(const [button,panel,field] of [['editStock','stocks','holdingProfiles'],['ed
 function openTransactions(){
   resetLedger();
   const account=profileRows[scope()];
+  drawBookCash();
+  status('editStock',standingAccount(account)?'시작 보유잔고':'보유잔고 수정');
+  status('editCash',standingAccount(account)?'시작 예수금':'예수금 잔액 수정');
   journalBox.hidden=!account?.authorized;
   txEl('pickJournal').hidden=!journalBox.hidden;
   txEl('editStock').hidden=account?.mode!=='manual';
@@ -384,7 +429,7 @@ async function ledgerAction(action) {
       currency:t.currency,amount:null,state:'미검증 · 단가 '+t.price+' · 비용 '+t.fee,source:'수동 입력'}));
     const journal=action==='executions'?[]:(await api('/api/journal',{action:'list',profile})).rows||[];
     const entries=journal.filter(r=>(!data.start||r.trade>=data.start)&&(!data.end||r.trade<=data.end))
-      .map(r=>({...r,source:'수동 기록',state:'잔고 반영 제외'+(r.price!=null?' · 단가 '+r.price+' · 비용 '+r.fee:'')}));
+      .map(r=>({...r,source:'수동 기록',state:(r.applied?'잔고 반영 · 미검산':'잔고 반영 제외')+(r.price!=null?' · 단가 '+r.price+' · 비용 '+r.fee:'')}));
     transactions=value.rows.concat(manual,entries).sort((a,b)=>(b.trade||b.settlement||'').localeCompare(a.trade||a.settlement||''));
     skipped=value.skipped||0;
     renderTransactions();
@@ -484,7 +529,9 @@ function route(page,pop=false){
 }
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>route(b.dataset.page));
 document.documentElement.classList.toggle('light',localStorage.theme==='light');
-txEl('theme').onclick=()=>{localStorage.theme=document.documentElement.classList.toggle('light')?'light':'dark';if(portfolioCache)drawOverview()};
+txEl('theme').onclick=()=>{localStorage.theme=document.documentElement.classList.toggle('light')?'light':'dark';
+  document.querySelectorAll('.forecast [aria-pressed=true]').forEach(b=>b.click());
+  if(portfolioCache)drawOverview()};
 txEl('reload').onclick=async()=>{if(!txEl('company').hidden)return loadCompanies();await loadPortfolio();if(!txEl('tx').hidden)await ledgerAction('list')};
 // The selected account is shared by the summary, chart, table and balance details.
 const scope=()=>txEl('portfolioFilter').value;
@@ -516,7 +563,12 @@ function manageAccount(mode,id){
   route('portfolioPage');registration(mode);
   if(id){txEl('editProfiles').value=id;fillEdit();txEl('editBox').open=true;txEl('editBox').scrollIntoView()}
 }
-txEl('choose').onclick=()=>{showReturns=false;if(portfolioCache)drawAccounts();drawer.showModal()};
+let drawerLevel='account';
+for(const b of txEl('scopeTabs').children)b.onclick=()=>{
+  drawerLevel=b.dataset.level;drawAccounts();txEl('scopes').scrollTop=0;
+};
+txEl('choose').onclick=()=>{
+  drawerLevel=scopeGroup(scope())?.level||'account';showReturns=false;if(portfolioCache)drawAccounts();drawer.showModal()};
 drawer.onclick=e=>{if(e.clientX>=drawer.getBoundingClientRect().right)drawer.close()};
 txEl('closeDrawer').onclick=()=>drawer.close();
 txEl('manage').onclick=()=>manageAccount('accounts');
@@ -556,10 +608,12 @@ function cashAmounts(accounts,c){
 function drawAccounts(){
   const data=portfolioCache,tabs=txEl('scopes'),scroll=tabs.scrollTop;
   tabs.replaceChildren();
+  for(const b of txEl('scopeTabs').children)b.setAttribute('aria-pressed',String(b.dataset.level===drawerLevel));
   status('scopeName',scopeLabel());
   txEl('returns').setAttribute('aria-pressed',String(showReturns));
   for(const opt of txEl('portfolioFilter').options){
     const id=opt.value,p=profileRows[id],rows=showReturns?groupPositions(data,id):[];
+    if(id&&(scopeGroup(id)?.level||'account')!==drawerLevel)continue;
     const accounts=data.accounts.filter(a=>inScope(a.profile_id,id));
     const nav=scopeTotals(id)?.equity_krw;
     const stock=data.risk.slices.filter(s=>inScope(s.profile,id)).map(s=>s.value);
@@ -567,7 +621,12 @@ function drawAccounts(){
     if(Number(data.totals.fx_rate)>0)cash.push(...cashAmounts(accounts,'USD').map(v=>v*data.totals.fx_rate));
     const amount=nav??total([...stock,...cash]);
     const row=node('div',''),b=node('button',''),title=node('span',opt.text);
-    if(p?.mode==='manual')title.append(node('small','수동'));
+    if(p){
+      if(Object.values(profileRows).some(other=>other.id!==id&&other.label===p.label))
+        title.append(node('small',[brokerLabel(p.broker),p.account_masked].filter(Boolean).join(' ')));
+      title.append(node('small',p.mode==='manual'?'수동':'API'));
+    }
+    else if(id)title.append(node('small',scopeGroup(id).profile_ids.length+'계좌'));
     const icon=node('b',({toss:'토',kis:'한',samsung:'삼',esop:'우'})[p?.broker]||(id?'계':'↗'));
     icon.className='emblem '+(p?.broker||'jia');
     const base=total(rows.map(r=>r.invested)),gain=total(rows.map(r=>r.partial?null:r.profit));
@@ -632,6 +691,8 @@ function cashPanel(selected){
       line.append(node('span',c+' '+(ok?amountText(item.amount)+(item.status==='entered'?' · 수동':' · API'):'미확인')));
     }
     panel.append(line);
+    if(a.broker==='toss'&&a.source==='api'&&['KRW','USD'].some(c=>a.cash[c]?.amount==null))
+      panel.append(node('small','토스 API는 예수금 미제공 · 거래내역에서 앱 잔액 입력'));
   }
   panel.append(node('small','예수금 기준 · 매수가능액과 미결제금은 별도입니다.'));
 }
@@ -762,6 +823,7 @@ function drawOverview(){
   const basis=total(profitable.map(r=>r.invested));
   const gainRate=basis>0?profit/basis:null;
   cashPanel(selected);drawSummary(selected);
+  if(!txEl('tx').hidden)drawBookCash();
   const cards=txEl('overviewTotals');cards.replaceChildren();
   for(const [label,value,note,color] of [
     [equity==null?'확인 자산 소계':'순자산',won(equity??subtotal),equity==null?'미확인 잔고 제외':'증권사 대조 전'],
@@ -1674,6 +1736,8 @@ function drawManagement(profiles,accounts){
     pair('평가손익',won(total(rows.map(r=>r.partial?null:r.profit)))));
   if(a){
     const issues=missingLabels(a);
+    if(p.broker==='toss'&&p.mode==='api'&&['KRW','USD'].some(c=>a.cash[c]?.amount==null))
+      issues.unshift('예수금 API 미제공 · 거래·검산에서 앱 잔액 입력');
     for(const check of a.app_checks||[])issues.push(check.currency+' '+(check.metric==='securities'?'주식':'총액')+' 대조 '+(({match:'일치',mismatch:'불일치',time_gap:'시각 차이'})[check.status]||'미확인'));
     info.append(node('p',issues.join(' · ')||'증권사 앱 잔고 대조 필요'));
   }
@@ -1736,6 +1800,46 @@ function reviewManual(){
   reviewList(txEl('reviewRows'),rows);
 }
 
+function sheetNumber(value){
+  const n=String(value??'').trim().replaceAll(',','').replace(/%$/,'').replace('−','-');
+  return n&&Number.isFinite(Number(n))?Number(n):null;
+}
+function companyPlot(item,row){
+  const sets=[
+    ['EPS 전망',[[4,'FY'],[5,'FY+1'],[6,'FY+2']]],
+    ['목표가',[[3,'분석일 주가'],[17,'목표가']]],
+    ['P/E',[[15,'P/E'],[16,'선행 P/E']]]
+  ].filter(([,fields])=>fields.filter(([i])=>sheetNumber(row[i])!=null).length>=2);
+  if(!sets.length)return;
+  const panel=node('div',''),tabs=node('div',''),plot=node('div','');
+  panel.className='forecast';tabs.className='switcher';plot.className='plot';
+  tabs.setAttribute('role','group');tabs.setAttribute('aria-label','비교 지표');
+  function show(index){
+    [...tabs.children].forEach((b,i)=>b.setAttribute('aria-pressed',String(i===index)));
+    const fields=sets[index][1],values=fields.map(([i])=>sheetNumber(row[i]));
+    const min=Math.min(0,...values),max=Math.max(0,...values);
+    const length=max-min||1;
+    plot.replaceChildren();
+    for(const [j,[i,label]] of fields.entries()){
+      const v=values[j],line=node('div',''),bar=node('canvas','');
+      line.className='plotLine';
+      bar.width=500;bar.height=30;bar.setAttribute('aria-hidden','true');
+      const ctx=bar.getContext('2d'),styles=getComputedStyle(panel);
+      const base=-min/length*500;
+      if(v!=null){
+        ctx.fillStyle=styles.getPropertyValue(v<0?'--minus':j===0?'--dim':'--accent').trim();
+        ctx.fillRect(base,0,500*v/length,30);
+      }
+      if(min<0&&max>0){ctx.fillStyle=styles.getPropertyValue('--fg');ctx.fillRect(base-1,0,2,30)}
+      line.append(node('span',label),bar,node('strong',v==null?'—':row[i]));plot.append(line);
+    }
+  }
+  for(const [i,[name]] of sets.entries()){
+    const b=node('button',name);b.onclick=()=>show(i);tabs.append(b);
+  }
+  panel.append(tabs,plot);item.append(panel);show(0);
+}
+
 async function loadCompanies(){
   const list=txEl('companies'),query=txEl('companyQuery'),sector=txEl('sector'),link=txEl('sheetLink');
   list.replaceChildren();link.hidden=true;
@@ -1760,18 +1864,31 @@ async function loadCompanies(){
         if(!row[1]||!String(row[1]).toLowerCase().includes(query.value.trim().toLowerCase())||
           (sector.value&&sector.value!==row[2]))continue;
         const item=node('details',''),heading=node('summary','');
-        heading.append(node('b',row[1]),node('b',row[18]??'—'),node('small',[row[2],row[0]].filter(Boolean).join(' · ')),node('small','기대수익 ⌄'));
-        item.append(heading);
+        heading.append(node('b',row[1]),node('b',row[18]??'—'),node('small',[row[2],row[0]].filter(Boolean).join(' · ')),node('small','기대수익'));
+        item.name='companyDetail';
+        heading.children[1].className=tone(sheetNumber(row[18]));
+        item.append(heading);list.append(item);
+        item.ontoggle=()=>{
+          if(!item.open)return;
+          if(!item.querySelector('.forecast')){
+            companyPlot(item,row);
+            const graph=item.querySelector('.forecast');
+            if(graph)heading.after(graph);
+          }
+          if(item.getBoundingClientRect().top>innerHeight*.5)item.scrollIntoView({block:'start'});
+        };
         for(const [title,fields] of [['분석일 기준',[3,17,18,19,20]],['이익 전망',[4,5,6,7,8,9,10,14]],['수익성 · 밸류에이션',[11,12,13,15,16]],['시장 지표',[21,22,23,24]]]){
-          item.append(node('h3',title));
+          const section=node('details','');section.className='indicatorGroup';
+          section.open=fields[0]===3;
+          section.append(node('summary',title));
+          item.append(section);
           for(const i of fields){
             if(!headers[i])continue;
             const line=node('div','');line.className='pair';
             line.append(node('span',headers[i].replace(/\s+/g,' ')),node('b',row[i]??'—'));
-            item.append(line);
+            section.append(line);
           }
         }
-        list.append(item);
       }
       status('researchStatus',list.childElementCount+'개 · 시트 저장본 · 실시간 아님');
     }

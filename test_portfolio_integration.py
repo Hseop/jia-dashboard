@@ -129,8 +129,8 @@ class PortfolioIntegrationTests(unittest.TestCase):
         self.assertTrue(app.recent_manual_input((now - timedelta(hours=1)).isoformat()))
         self.assertFalse(app.recent_manual_input((now - timedelta(hours=25)).isoformat()))
 
-    def test_expired_manual_cash_is_reference_only(self):
-        profile = self.manual("one", "1111")
+    def test_expired_ria_cash_is_reference_only(self):
+        profile = app.add_profile(dict(label="one", broker="toss_ria", relation="self", account="1111"))["id"]
         old = "2026-01-01T12:00:00+09:00"
         for currency, value in (("KRW", "100"), ("USD", "5")):
             app.save_manual_cash({"profile_id": profile, "currency": currency, "amount": value, "as_of": old})
@@ -156,7 +156,7 @@ class PortfolioIntegrationTests(unittest.TestCase):
         self.assertEqual(position["market_value"], "240")
         self.assertEqual(position["unrealized_pl"], "40")
         self.assertEqual(result["accounts"][0]["securities"]["USD"]["observed"], "240")
-        self.assertIsNone(result["accounts"][0]["cash"]["USD"]["amount"])
+        self.assertEqual(result["accounts"][0]["cash"]["USD"]["amount"], "0")
         self.assertIsNone(result["totals"]["equity_krw"])
 
     def test_standing_holdings_reprice_without_rewriting_inputs(self):
@@ -177,6 +177,61 @@ class PortfolioIntegrationTests(unittest.TestCase):
             self.assertEqual(app.all_manual_holdings(),original)
             self.assertTrue(all("manual holdings refresh" not in a["missing"] for a in result["accounts"]))
 
+    def test_replay_edit_delete_and_rollback(self):
+        from decimal import Decimal as D
+        for broker in ("samsung", "esop"):
+            pid = app.add_profile(dict(label=broker, broker=broker, relation="self",
+                                       account="1234" if broker=="samsung" else ""))["id"]
+            base = dict(profile_id=pid, currency="KRW", as_of="2020-01-01T01:00:00+09:00")
+            lots = "2019-01-01,2020-01-01,5,0,100,0" if broker=="esop" else ""
+            app.save_manual_holding(dict(base, symbol="ABC", quantity="5", average_price="100", lots=lots))
+            app.save_manual_cash(dict(base, amount="1000"))
+            def save(kind, day=3, **extra):
+                return app.journal(dict(action="save", profile=pid, currency="KRW", kind=kind,
+                                        trade=f"2025-01-{day:02}", **extra))["journal_id"]
+            def check(qty, avg, cash):
+                snapshot = next(a for a in app.portfolio_data()["accounts"] if a["profile_id"]==pid)
+                self.assertEqual(D(snapshot["cash"]["KRW"]["amount"]), D(cash))
+                if qty:
+                    row, = snapshot["positions"]
+                    self.assertEqual((D(row["quantity"]), D(row["average_price"])), (D(qty),D(avg)))
+                else:
+                    self.assertEqual(snapshot["positions"], [])
+                    self.assertEqual(snapshot["securities"]["KRW"]["observed"], "0")
+            buy = save("BUY", symbol="ABC", quantity="5", price="119", fee="5")
+            sale = save("SELL", symbol="ABC", quantity="7", price="130", fee="2")
+            check(3,110,1308)
+            for op in (lambda: app.journal(dict(action="delete",profile=pid,journal_id=buy)),
+                       lambda: save("SELL",2,symbol="ABC",quantity="7",price="130",fee="2",journal_id=sale),
+                       lambda: save("WITHDRAWAL",amount="9999")):
+                with self.assertRaises(LabError):
+                    op()
+                check(3,110,1308)
+            save("BUY",2,symbol="ABC",quantity="5",price="139",fee="5",journal_id=buy)
+            check(3,120,1208)
+            save("DEPOSIT",1,amount="10.10")
+            withdrawal = save("WITHDRAWAL",amount="0.10")
+            check(3,120,1218)
+            save("WITHDRAWAL",amount="1.10",journal_id=withdrawal)
+            check(3,120,1217)
+            app.journal(dict(action="delete",profile=pid,journal_id=withdrawal))
+            save("SELL",symbol="ABC",quantity="3",price="10",fee="1")
+            check(0,0,"1247.10")
+            self.assertEqual(next(r for r in app.all_manual_holdings()["holdings"] if r["profile_id"]==pid)["quantity"],"5")
+
+    def test_unknown_cash_and_legacy_journal(self):
+        pid = app.add_profile(dict(label="demo",broker="samsung",relation="self",account="1234"))["id"]
+        with app.connect() as db:
+            db.execute("INSERT INTO manual_journal VALUES('old',?,?)",(pid,'{"amount":"50"}'))
+        data=dict(profile=pid, action="save", kind="DEPOSIT", currency="USD", amount="20", trade="2025-01-01")
+        self.assertFalse(app.journal(dict(data, journal_id="old"))["applied"])
+        app.journal(data)
+        usd = app.portfolio_data()["accounts"][0]["cash"]["USD"]
+        self.assertIsNone(usd["amount"])
+        self.assertEqual(usd["change"],"20")
+        app.save_manual_cash(dict(profile_id=pid, currency="USD", amount="0", as_of=app.received_at()))
+        self.assertEqual(app.portfolio_data()["accounts"][0]["cash"]["USD"]["amount"],"20")
+
     def test_api_profile_journal_is_independent(self):
         pid = self.manual("demo", "1111")
         with app.connect() as db:
@@ -193,10 +248,10 @@ class PortfolioIntegrationTests(unittest.TestCase):
         with self.assertRaises(LabError):
             app.journal(dict(data, kind="DEPOSIT"))
 
-    def test_journal_never_replays_direct_balances(self):
+    def test_journal_preserves_opening_rows(self):
         pid=app.add_profile(dict(label="demo",broker="samsung",relation="self",account="1234"))["id"]
         app.save_manual_holding(dict(profile_id=pid,symbol="ABC",quantity="3",average_price="10",currency="USD",as_of=app.received_at()))
-        data=dict(action="save",profile=pid,kind="BUY",trade="2025-01-01",symbol="ABC",currency="USD",quantity="3",price="10",fee="1")
+        data=dict(action="save",profile=pid,kind="BUY",trade=app.dt.datetime.now(app.dt.timezone(app.dt.timedelta(hours=9))).date().isoformat(),symbol="ABC",currency="USD",quantity="3",price="10",fee="1")
         key=app.journal(data)["journal_id"]
         data.update(journal_id=key,kind="SELL",quantity="2")
         app.journal(data)

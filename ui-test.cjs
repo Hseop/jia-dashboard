@@ -15,6 +15,7 @@ function fixture(n=3,count=7){
       return {profile_id,source,as_of,symbol,name,currency,quantity,last_price:price,average_price,market_value:price*quantity,unrealized_pl:(price-average_price)*quantity};
     });
     const cash={KRW:{amount:1300000+i*500000,status:'reported'},USD:{amount:340,status:'reported'}};
+    if(source==='manual')for(const item of Object.values(cash))Object.assign(item,{opening:item.amount,change:'0',as_of,status:'entered'});
     return {profile_id,source,as_of,cash,positions,status:'calculated',securities:{KRW:{status:'match'},USD:{status:'match'}}};
   });
   const positions=accounts.flatMap(a=>a.positions);
@@ -66,8 +67,10 @@ function fixture(n=3,count=7){
       const key=path.split('/').at(-1);
       const body=req.postDataJSON();
       requests.push([key,body]);
-      if(key==='company')return route.fulfill({json:{rows:[['일자','기업','분류','주가'],['2025-01-01','테스트기업','기술','500']]}});
+      if(key==='company')return route.fulfill({json:{rows:[['일자','기업','분류','주가','FY EPS','FY1 EPS','FY2 EPS','','','','','','','','','P/E','선행 P/E','목표가','기대수익','R/R','판단'],
+        ['2025-01-01','테스트기업','기술','500','-2.5','3.8','5.1','','','','','','','','','19.8','14.2','620','24.00%','1.7','관찰']]}});
       if(key==='profiles'&&body)return route.fulfill({json:{mode:'manual',id:'demo1'}});
+      if(key==='journal'&&body.action==='save')return route.fulfill({json:{applied:body.profile==='demo1'}});
       if(key==='ledger'){
         const rows=data.ledger.rows.map((r,i)=>({...r,profile:body.action==='list_scope'?'demo'+(i%3):body.profile}));
         const result=body.action==='compare'?{observed_at:as_of,activity:{},positions:[],cash:{},excluded:{}}:null;
@@ -75,7 +78,7 @@ function fixture(n=3,count=7){
       }
       return route.fulfill({json:data[key]||{}});
     });
-    const shot=name=>page.screenshot({path:out+'/'+name+'.png'});
+    const shot=name=>page.screenshot({animations:'disabled',path:out+'/'+name+'.png'});
     await page.goto('http://jia.test/');
     page.setDefaultTimeout(10000);
     const click=sel=>page.locator(sel).first().click();
@@ -92,6 +95,8 @@ function fixture(n=3,count=7){
     }
     async function choose(label){
       await click('#choose');
+      const level=label.startsWith('증권사')?'broker':label.startsWith('명의자')?'owner':'account';
+      await click('#scopeTabs [data-level="'+level+'"]');
       await page.locator('#scopes button').filter({hasText:label}).first().click();
       assert((await read('#scopeName')).includes(label));
     }
@@ -113,7 +118,14 @@ function fixture(n=3,count=7){
         console.log('PASS',mode,dims);
       }
     }
-    await go('company');await click('#companies summary');
+    await resize(widths[0]);await click('#choose');
+    assert.equal(await page.locator('#scopes>div').count(),4);
+    await shot('account-drawer');await click('#closeDrawer');
+    await go('company');await click('#companies summary');await page.waitForSelector('.plotLine');
+    await shot('company-detail');await click('.forecast button:nth-child(2)');
+    assert.match(await read('.forecast .plot'),/620/);
+    await click('.forecast button:nth-child(3)');assert.match(await read('.forecast .plot'),/14.2/);
+    await resize(widths[5]);
     await page.fill('#companyQuery','없음');assert.equal(await page.locator('#companies details').count(),0);
     await page.fill('#companyQuery','테스트');await click('#companies summary');
     await go('overview');
@@ -150,7 +162,7 @@ function fixture(n=3,count=7){
     await go('tx');await page.waitForSelector('#txRows tr');
     assert.equal(requests.filter(([key])=>key==='ledger').at(-1)[1].profile,'broker:samsung');
     await choose('성장 투자');await page.waitForSelector('#txRows tr');
-    await click('#journalBox summary');await selectJournal('DEPOSIT','700');
+    await click('#journalBox summary');assert.match(await read('#journalPolicy'),/기록 전용/);await selectJournal('DEPOSIT','700');
     async function selectJournal(kind,amount){
       await page.selectOption('#journalForm [name=kind]',kind);
       await page.fill('#journalForm [name=amount]',amount);
@@ -184,9 +196,12 @@ function fixture(n=3,count=7){
     await click('#editCash');assert.equal(await page.inputValue('#manualCashProfiles'),'demo1');
     await click('#backTx');await click('#editStock');assert.equal(await page.inputValue('#holdingProfiles'),'demo1');
     await click('#backTx');await click('#journalBox summary');
+    assert.match(await read('#journalPolicy'),/거래일 순/);
     await page.fill('#journalForm [name=symbol]','ABC');
     await page.fill('#journalForm [name=quantity]','3');
     await page.fill('#journalForm [name=price]','15');
+    assert.match(await read('#tradePreview'),/-45 USD/);
+    await shot('trade-entry');
     await click('#journalForm [type=submit]');await page.waitForSelector('#journalBox:not([open])');
     await page.waitForSelector('#txRows tr');
     assert(requests.some(([k,d])=>k==='journal'&&d.action==='save'&&d.profile==='demo1'&&d.symbol==='ABC'));
@@ -200,6 +215,12 @@ function fixture(n=3,count=7){
     await click('#theme');assert.match(await read('#fresh'),/참고용/);
     data=fixture(0,0);await page.reload();await ready();assert(await page.isVisible('#addFirst'));
     assert.match(await read('#overviewTotals'),/미확인/);
+    data=fixture(1,1);
+    data.profiles.profiles[0].broker='toss';data.portfolio.accounts[0].broker='toss';
+    data.portfolio.accounts[0].cash={USD:{amount:null,status:'unavailable'},KRW:{amount:null,status:'unavailable'}};
+    await page.reload();await ready();await choose('성장 투자');await go('tx');
+    assert.match(await read('#bookCash'),/매수가능액/);
+    assert(await page.isVisible('#editCash'));assert(!await page.isVisible('#editStock'));
     data=fixture(1,0);await page.reload();await ready();assert.match(await read('#topStocks'),/없습니다/);
     data=fixture(2);
     data.portfolio.accounts[0].stale=true;

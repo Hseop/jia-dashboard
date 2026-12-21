@@ -184,8 +184,8 @@ class AppTests(unittest.TestCase):
                 app.save_broker_app_check({"profile_id": profile["id"], "metric": "securities", "currency": "USD", "amount": "0", "as_of": "2026-01-01T00:00:00+09:00"})
                 result = app.portfolio_data()
             snap = result["accounts"][0]
-            self.assertIsNone(snap["cash"]["USD"]["amount"])
-            self.assertEqual(snap["cash"]["USD"]["status"], "needs_confirmation")
+            self.assertEqual(snap["cash"]["USD"]["amount"], "12.5")
+            self.assertEqual(snap["cash"]["USD"]["status"], "entered")
             self.assertIsNone(snap["securities"]["USD"]["observed"])
             self.assertEqual(snap["app_checks"][0]["status"], "unavailable")
             self.assertEqual(result["totals"]["status"], "partial")

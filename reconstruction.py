@@ -479,7 +479,11 @@ def build(app,scope):
                 with closing(app.connect()) as manual:
                     currencies = {r[0] for r in manual.execute(
                         'SELECT currency FROM manual_cash WHERE profile_id=? AND amount IS NOT NULL', (pid,))}
-                    if currencies != {'KRW','USD'}:
+                    import manual_book
+                    if manual_book.entries(manual, pid):
+                        estimates.append({})
+                        notes.append('수동 거래가 있는 계좌는 고정 잔고 기반 추정 보류')
+                    elif currencies != {'KRW','USD'}:
                         estimates.append({})
                         notes.append('수동 계좌 예수금 미입력으로 추정 순자산 보류')
                     else:
