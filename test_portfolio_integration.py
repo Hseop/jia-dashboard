@@ -177,6 +177,22 @@ class PortfolioIntegrationTests(unittest.TestCase):
             self.assertEqual(app.all_manual_holdings(),original)
             self.assertTrue(all("manual holdings refresh" not in a["missing"] for a in result["accounts"]))
 
+    def test_journal_never_replays_direct_balances(self):
+        pid=app.add_profile(dict(label="demo",broker="samsung",relation="self",account="1234"))["id"]
+        app.save_manual_holding(dict(profile_id=pid,symbol="ABC",quantity="3",average_price="10",currency="USD",as_of=app.received_at()))
+        data=dict(action="save",profile=pid,kind="BUY",trade="2025-01-01",symbol="ABC",currency="USD",quantity="3",price="10",fee="1")
+        key=app.journal(data)["journal_id"]
+        data.update(journal_id=key,kind="SELL",quantity="2")
+        app.journal(data)
+        rows=app.journal(dict(action="list",profile=pid))["rows"]
+        self.assertEqual([r["amount"] for r in rows],["19"])
+        self.assertFalse(app.all_trades())
+        self.assertEqual(app.all_manual_holdings()["holdings"][0]["quantity"],"3")
+        with self.assertRaises(LabError):
+            app.journal(dict(data,profile="other"))
+        app.journal(dict(data,action="delete"))
+        self.assertFalse(app.journal(dict(action="list"))["rows"])
+
     def test_future_manual_cash_time_is_rejected(self):
         from datetime import datetime, timedelta, timezone
         profile = self.manual("one", "1111")

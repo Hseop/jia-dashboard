@@ -163,6 +163,13 @@ function fixture(n=3,count=7){
     await page.getByText('기초잔고 등록',{exact:true}).click();await page.fill('#txKrw','777');
     await choose('연금 저축');await page.waitForSelector('#txRows tr');
     assert.equal(await page.inputValue('#txKrw'),'');assert.equal(await page.isVisible('#txKrw'),false);
+    await click('#journalBox summary');
+    await page.fill('#journalForm [name=symbol]','ABC');
+    await page.fill('#journalForm [name=quantity]','3');
+    await page.fill('#journalForm [name=price]','15');
+    await click('#journalForm [type=submit]');
+    await page.waitForSelector('#txRows tr');
+    assert(requests.some(([k,d])=>k==='journal'&&d.action==='save'&&d.profile==='demo1'&&d.symbol==='ABC'));
     await click('#preferences');assert.equal(await page.isVisible('#download'),false);
     await go('overview');await choose('전체 계좌');await click('#mixOpen');await page.waitForSelector('#ring');
     await click('#views [data-key=assets]');await page.waitForSelector('#trendPlot');

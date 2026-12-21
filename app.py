@@ -48,6 +48,7 @@ def connect():
         db.execute("ALTER TABLE profiles ADD COLUMN account_type TEXT NOT NULL DEFAULT ''")
     if "owner_label" not in columns:
         db.execute("ALTER TABLE profiles ADD COLUMN owner_label TEXT NOT NULL DEFAULT ''")
+    db.execute("CREATE TABLE IF NOT EXISTS manual_journal (id TEXT PRIMARY KEY, profile_id TEXT NOT NULL REFERENCES profiles(id), payload TEXT NOT NULL)")
     db.execute("CREATE TABLE IF NOT EXISTS manual_trades (id TEXT PRIMARY KEY, profile_id TEXT NOT NULL REFERENCES profiles(id), trade_date TEXT NOT NULL, symbol TEXT NOT NULL, side TEXT NOT NULL CHECK(side IN ('BUY','SELL')), quantity TEXT NOT NULL, price TEXT NOT NULL, fee TEXT NOT NULL, currency TEXT NOT NULL CHECK(currency IN ('KRW','USD')))")
     db.execute("CREATE INDEX IF NOT EXISTS manual_trades_profile_date ON manual_trades(profile_id,trade_date)")
     db.execute("CREATE TABLE IF NOT EXISTS account_snapshots (profile_id TEXT PRIMARY KEY REFERENCES profiles(id), as_of TEXT NOT NULL, data_json TEXT NOT NULL)")
@@ -184,7 +185,7 @@ def update_profile(data):
                 raise LabError("같은 증권사 계좌가 이미 등록되어 있습니다")
     if changed_identity and profile["mode"] == "manual":
         with connect() as db:
-            if any(db.execute("SELECT 1 FROM " + table + " WHERE profile_id=? LIMIT 1", (profile_id,)).fetchone() for table in ("manual_trades", "manual_holdings", "manual_cash")):
+            if any(db.execute("SELECT 1 FROM " + table + " WHERE profile_id=? LIMIT 1", (profile_id,)).fetchone() for table in ("manual_journal", "manual_trades", "manual_holdings", "manual_cash")):
                 raise LabError("잔고가 있는 수동 계좌의 번호 변경은 새 계좌로 등록하세요")
     if changed_identity:
         from ledger_web import guard_identity
@@ -217,7 +218,7 @@ def delete_profile(data):
     if data.get("confirm_label") != row["label"]: raise LabError("삭제 확인 이름이 일치하지 않습니다")
     for field in ("key", "secret", "account"): keychain("delete", profile_id, field)
     with connect() as db:
-        for table in ("manual_trades", "manual_holdings", "manual_cash", "manual_confirmed", "broker_app_checks", "account_snapshots"):
+        for table in ("manual_journal", "manual_trades", "manual_holdings", "manual_cash", "manual_confirmed", "broker_app_checks", "account_snapshots"):
             db.execute("DELETE FROM " + table + " WHERE profile_id=?", (profile_id,))
         db.execute("DELETE FROM profiles WHERE id=?", (profile_id,))
         db.commit()
@@ -482,6 +483,69 @@ def save_broker_app_check(data):
         db.execute("INSERT INTO broker_app_checks VALUES (?,?,?,?,?) ON CONFLICT(profile_id,metric,currency) DO UPDATE SET amount=excluded.amount,as_of=excluded.as_of", (profile_id, metric, currency, value, at))
         db.commit()
     return {"state": "saved_local"}
+
+
+def journal(data):
+    """Display-only records for manual accounts. Never replay against direct holdings."""
+    action = data.get("action")
+    pid = data.get("profile", "")
+    with connect() as db:
+        if action == "list":
+            from performance import selected_profiles
+            profiles = [dict(r) for r in db.execute("SELECT * FROM profiles WHERE authorized=1 AND mode='manual'")]
+            ids = {p["id"] for p in selected_profiles(profiles, pid)}
+            return {"rows": [dict(json.loads(payload), profile=owner, journal_id=key)
+                             for owner, key, payload in db.execute("SELECT profile_id,id,payload FROM manual_journal ORDER BY rowid DESC")
+                             if owner in ids]}
+        db.execute("BEGIN IMMEDIATE")
+        if not db.execute("SELECT 1 FROM profiles WHERE id=? AND authorized=1 AND mode='manual'", (pid,)).fetchone():
+            raise LabError("권한이 있는 수동 계좌를 선택하세요")
+        key = data.get("journal_id")
+        if key and not db.execute("SELECT 1 FROM manual_journal WHERE id=? AND profile_id=?", (key,pid)).fetchone():
+            raise LabError("거래를 다시 조회하세요")
+        if action == "delete" and key:
+            db.execute("DELETE FROM manual_journal WHERE id=? AND profile_id=?", (key,pid))
+            return {"deleted": True}
+        if action != "save":
+            raise LabError("거래 작업을 확인하세요")
+        kind = data["kind"]
+        unit = data["currency"]
+        trade = dt.date.fromisoformat(data["trade"])
+        settlement = dt.date.fromisoformat(data["settlement"]) if data.get("settlement") else None
+        if trade > dt.date.today() or settlement and settlement < trade:
+            raise LabError("거래일과 결제일을 확인하세요")
+        symbol = data.get("symbol","").strip().upper()
+        stock = kind in ("BUY","SELL")
+        if not stock and kind not in ("DIVIDEND","DEPOSIT","WITHDRAWAL","FEE","TAX","INTEREST","EXCHANGE_IN","EXCHANGE_OUT","TRANSFER_IN","TRANSFER_OUT"):
+            raise LabError("거래 유형을 확인하세요")
+        if unit not in ("KRW","USD") or ((stock or symbol) and not re.fullmatch(r"[A-Z0-9.\-]{1,16}",symbol)):
+            raise LabError("통화와 종목을 확인하세요")
+        def numeric(field):
+            value = str(data.get(field,""))
+            if not re.fullmatch(r"[0-9]{1,16}(?:\.[0-9]{1,8})?",value):
+                raise LabError("금액과 수량은 소수점 8자리 이내로 입력하세요")
+            return Decimal(value)
+        row = dict(kind=kind,currency=unit,trade=str(trade),settlement=str(settlement) if settlement else None,symbol=symbol)
+        if stock:
+            qty, price, fee = map(numeric, ("quantity","price","fee"))
+            if min(qty,price)<=0:
+                raise LabError("수량과 단가는 양수여야 합니다")
+            row.update(quantity=text(qty),price=text(price),fee=text(fee))
+            net = qty*price*(-1 if kind=="BUY" else 1)-fee
+        else:
+            net = numeric("amount")
+            if net<=0:
+                raise LabError("금액은 양수로 입력하세요")
+            if kind in ("WITHDRAWAL","FEE","TAX","EXCHANGE_OUT","TRANSFER_OUT"):
+                net = -net
+        row["amount"] = text(net)
+        payload = json.dumps(row,sort_keys=True)
+        if key:
+            db.execute("UPDATE manual_journal SET payload=? WHERE id=? AND profile_id=?", (payload,key,pid))
+        else:
+            key = secrets.token_hex(12)
+            db.execute("INSERT INTO manual_journal VALUES(?,?,?)", (key,pid,payload))
+        return {"journal_id":key}
 
 
 def add_trade(data):
@@ -844,6 +908,7 @@ class Handler(BaseHTTPRequestHandler):
                     if self.path == "/api/profiles": result = add_profile(data)
                     elif self.path == "/api/check": result = check_profile(data)
                     elif self.path == "/api/toss-accounts": result = {"accounts": toss_accounts(str(data.get("id", "")))}
+                    elif self.path == "/api/journal": result = journal(data)
                     elif self.path == "/api/manual-trades": result = add_trade(data)
                     elif self.path == "/api/manual-trades/delete": result = delete_trade(data)
                     elif self.path == "/api/manual-cash": result = save_manual_cash(data)

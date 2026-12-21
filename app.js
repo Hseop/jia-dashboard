@@ -221,6 +221,49 @@ function resetLedger() {
 const kinds={BUY:'매수',SELL:'매도',DEPOSIT:'입금',WITHDRAWAL:'출금',EXCHANGE_IN:'환전 입금',
   EXCHANGE_OUT:'환전 출금',TRANSFER_IN:'이체 입금',TRANSFER_OUT:'이체 출금',DIVIDEND:'배당',INTEREST:'이자',FEE:'수수료',TAX:'세금'};
 for(const [key,name] of Object.entries(kinds))txEl('txKind').add(new Option(name,key));
+const journalForm=txEl('journalForm'),journalBox=txEl('journalBox');
+for(const [key,label] of Object.entries(kinds))journalForm.elements.kind.add(new Option(label,key));
+function journalFields(){
+  const stock=['BUY','SELL'].includes(journalForm.elements.kind.value);
+  journalForm.elements.symbol.required=stock;
+  for(const key of ['quantity','price','fee','amount']){
+    const field=journalForm.elements[key];
+    field.disabled=field.parentNode.hidden=key==='amount'?stock:!stock;
+  }
+}
+journalForm.elements.kind.onchange=journalFields;
+function editJournal(row){
+  journalForm.reset();
+  journalForm.dataset.key=row?.journal_id||'';
+  journalForm.elements.trade.value=new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Seoul'});
+  if(row)for(const field of journalForm.elements){
+    if(row[field.name]!=null)field.value=field.name==='amount'?String(row.amount).replace(/^-/,''):row[field.name];
+  }
+  journalFields();
+  status('journalMessage','');
+  journalBox.open=!!row;
+  journalBox.querySelector('summary').textContent=(row?'거래 수정':'＋ 수동 거래 등록')+' · '+scopeLabel();
+  if(row)journalBox.scrollIntoView({block:'center'});
+}
+txEl('journalCancel').onclick=()=>editJournal(null);
+async function submitJournal(payload){
+  const submit=journalForm.querySelector('[type=submit]');
+  if(submit.disabled)return;
+  submit.disabled=true;
+  const profile=scope();
+  try{
+    await api('/api/journal',{...payload,profile});
+    if(profile!==scope())return;
+    editJournal(null);
+    for(const id of ['txStart','txEnd','txKind','txQuery'])txEl(id).value='';
+    await ledgerAction('list');
+  }catch(e){status('txStatus',e.message,true);status('journalMessage',e.message,true)}
+  finally{submit.disabled=false}
+}
+journalForm.onsubmit=e=>{
+  e.preventDefault();
+  submitJournal({...Object.fromEntries(new FormData(journalForm)),action:'save',journal_id:journalForm.dataset.key});
+};
 let skipped=0;
 function renderTransactions(){
   const body=txEl('txRows'),q=txEl('txQuery').value.trim().toUpperCase(),kind=txEl('txKind').value;
@@ -232,6 +275,14 @@ function renderTransactions(){
     addCells(body,[profileNames[r.profile||scope()],r.trade,r.settlement,kinds[r.kind]||r.kind,
       !r.symbol||name===r.symbol?name:name+' '+r.symbol,r.quantity,r.currency,r.amount,
       shown(r.state)+(r.repeated?' · API 반복 확인':r.duplicate?' · 중복 후보':''),r.source]);
+    if(r.journal_id&&r.profile===scope()){
+      const cell=body.lastElementChild.lastElementChild;
+      const edit=node('button','수정'),remove=node('button','삭제');
+      edit.onclick=()=>editJournal(r);
+      remove.className='secondary';
+      remove.onclick=()=>{if(confirm('선택한 수동 거래 기록을 삭제할까요?'))submitJournal({action:'delete',journal_id:r.journal_id})};
+      cell.append(node('br',''),edit,remove);
+    }
   }
   status('txStatus',rows.length+'건 · 명세서 확인 '+rows.filter(r=>r.state==='명세서 대조 완료').length+'건'+
     (skipped?' · 권한 미확인 '+skipped+'계좌 제외':''));
@@ -239,6 +290,8 @@ function renderTransactions(){
 txEl('txQuery').oninput=txEl('txKind').onchange=renderTransactions;
 function openTransactions(){
   resetLedger();
+  journalBox.hidden=profileRows[scope()]?.mode!=='manual'||!profileRows[scope()]?.authorized;
+  editJournal(null);
   ledgerAction('list');
 }
 for(const button of document.querySelectorAll('#tx button[data-action]'))button.onclick=()=>ledgerAction(button.dataset.action);
@@ -261,7 +314,7 @@ async function ledgerAction(action) {
   txEl('statement').hidden=profileRows[profile]?.mode!=='manual';
   txEl('statementResult').replaceChildren();
   txEl('approve').hidden=true;
-  if(!single)status('txBasis','토스는 결제일, 한투는 주문일, 수동은 입력일 기준입니다. 동기화·CSV·검산은 상단에서 권한이 확인된 개별 계좌를 선택하세요.');
+  if(!single)status('txBasis','토스는 결제일, 한투는 주문일, 수동은 입력일 기준입니다. 수동 거래 등록·동기화·CSV·검산은 상단에서 권한이 확인된 개별 계좌를 선택하세요.');
   const controls=document.querySelectorAll('#tx input,#tx select,#tx button,#tx textarea,#dock button,header button:not(:disabled)');
   controls.forEach(el=>el.disabled=true);
   status('txStatus','처리 중…');
@@ -298,7 +351,10 @@ async function ledgerAction(action) {
       (!data.start||t.trade_date>=data.start)&&(!data.end||t.trade_date<=data.end)
     ).map(t=>({profile:t.profile_id,trade:t.trade_date,kind:t.side,symbol:t.symbol,quantity:t.quantity,
       currency:t.currency,amount:null,state:'미검증 · 단가 '+t.price+' · 비용 '+t.fee,source:'수동 입력'}));
-    transactions=value.rows.concat(manual).sort((a,b)=>(b.trade||b.settlement||'').localeCompare(a.trade||a.settlement||''));
+    const journal=action==='executions'?[]:(await api('/api/journal',{action:'list',profile})).rows||[];
+    const entries=journal.filter(r=>(!data.start||r.trade>=data.start)&&(!data.end||r.trade<=data.end))
+      .map(r=>({...r,source:'수동 기록',state:'잔고 반영 제외'+(r.price!=null?' · 단가 '+r.price+' · 비용 '+r.fee:'')}));
+    transactions=value.rows.concat(manual,entries).sort((a,b)=>(b.trade||b.settlement||'').localeCompare(a.trade||a.settlement||''));
     skipped=value.skipped||0;
     renderTransactions();
     if(!single)return;
@@ -353,7 +409,7 @@ async function ledgerAction(action) {
       txEl('txReport').textContent=lines.join('\n');
     }
   } catch(error) {status('txStatus',error.message,true)}
-  finally {controls.forEach(el=>el.disabled=false)}
+  finally {controls.forEach(el=>el.disabled=false);journalFields()}
 }
 
 // Dashboard views share the same portfolio observation.
