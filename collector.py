@@ -110,6 +110,9 @@ def dashboard(app, path, data):
             result["risk"] = monitor.exposure(result)
             result["risk"]["basket"] = monitor.look_through(result["risk"],monitor.preferences(app.HOME)["notes"])
             return result
+        with closing(app.connect()) as db:
+            groups = performance.scope_groups([dict(r) for r in db.execute(
+                "SELECT id,owner_label,relation,broker FROM profiles")])
         rows = daily.history(app.HOME)
-        return dict(history=rows, prices=daily.prices(app.HOME), charts=performance.chart_series(app.HOME), attribution=performance.attribution(app.HOME), periods=performance.periods(rows),
+        return dict(history=rows, prices=daily.prices(app.HOME), charts=performance.chart_series(app.HOME, groups), attribution=performance.attribution(app.HOME), periods=performance.periods(rows),
                     settings=monitor.preferences(app.HOME), state=state.copy())

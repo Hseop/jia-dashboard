@@ -35,9 +35,8 @@ async function refresh(){
   const comparison=document.getElementById('comparisonProfiles');
   const edit=document.getElementById('editProfiles');
   const holding=document.getElementById('holdingProfiles');
-  const list=document.getElementById('accountList');
   const previousEdit=edit.value;
-  for(const element of [select,manual,cash,comparison,edit,holding,list])element.replaceChildren();
+  for(const element of [select,manual,cash,comparison,edit,holding])element.replaceChildren();
   profileNames={};profileRows={};
   for(const p of data.profiles){
     const brokerName=p.broker==='toss'?'토스증권':p.broker==='kis'?'한국투자증권':p.broker==='esop'?'우리사주조합':'삼성증권';
@@ -47,8 +46,7 @@ async function refresh(){
     for(const target of [select,comparison,edit,...(p.mode==='manual'?[manual,holding,cash]:[]),...(p.mode==='api'&&p.broker==='toss'?[cash]:[])]){
       const option=document.createElement('option');option.value=p.id;option.textContent=display;target.append(option);
     }
-    const row=document.createElement('tr');for(const value of [p.label,brokerName+(p.account_type?` ${p.account_type}`:''),p.owner_label||(p.relation==='family'?'가족':'본인'),p.account_masked,p.connection_state+(p.last_checked_at?` · ${p.last_checked_at}`:'')]){const cell=document.createElement('td');cell.textContent=shown(value);row.append(cell)}
-    const action=document.createElement('td');const button=document.createElement('button');button.type='button';button.className='secondary';button.textContent=p.mode==='manual'?'편집':'연결 검사';button.addEventListener('click',()=>{if(p.mode==='manual'){txEl('editBox').open=true;edit.value=p.id;fillEdit();edit.scrollIntoView({behavior:'smooth'})}else{registration('auto');txEl('testBox').open=true;select.value=p.id;document.getElementById('check').value='auth';document.getElementById('live').click()}});action.append(button);row.append(action);list.append(row);
+
   }
   if(!data.profiles.length){const option=document.createElement('option');option.textContent='저장된 프로필이 없습니다';select.append(option)}
   if(!manual.options.length){const option=document.createElement('option');option.textContent='수동 계좌를 먼저 등록하세요';manual.append(option)}
@@ -116,14 +114,14 @@ document.getElementById('comparisonForm').addEventListener('submit',async event=
 
 function renderPortfolio(data){
   const selected=document.getElementById('portfolioFilter').value;
-  const displayedTotals=selected?(data.groups.find(group=>group.level==='account'&&group.key===selected)?.totals||null):data.totals;
-  const accounts=data.accounts.filter(account=>!selected||account.profile_id===selected);
+  const displayedTotals=scopeTotals(selected);
+  const accounts=data.accounts.filter(account=>inScope(account.profile_id,selected));
   // Keep observed subtotals separate from complete broker balances.
   const subset=(ids,kind,currency)=>{
     let sum=0,seen=false;
     for(const a of accounts){
       if(a.stale||!ids.includes(a.profile_id))continue;
-      const values=kind==='cash'?[a.cash[currency]?.amount]:a.positions.filter(p=>p.currency===currency&&p.balance_status!=='needs_confirmation').map(p=>p.market_value);
+      const values=kind==='cash'?cashAmounts([a],currency):a.positions.filter(p=>p.currency===currency&&p.balance_status!=='needs_confirmation').map(p=>p.market_value);
       for(const value of values)if(value!=null&&Number.isFinite(Number(value))){sum+=Number(value);seen=true}
     }
     return seen?sum:null;
@@ -148,7 +146,7 @@ function renderPortfolio(data){
   }
   const groups=document.getElementById('portfolioGroups');groups.replaceChildren();
   for(const group of data.groups||[]){
-    if(selected&&!group.profile_ids.includes(selected))continue;
+    if(selected&&!group.profile_ids.some(pid=>inScope(pid,selected)))continue;
     if(selected?group.level!=='account':group.level==='account')continue;
     const label=group.level==='account'?'계좌':group.level==='owner'?'명의자':'증권사';
     const key=group.level==='account'?profileNames[group.key]||'계좌':group.level==='broker'?({toss:'토스증권',kis:'한국투자증권',samsung:'삼성증권',esop:'우리사주조합'}[group.key]||group.key):group.key;
@@ -156,7 +154,7 @@ function renderPortfolio(data){
     addCells(groups,[label,key,balance(total,'securities','KRW',group.profile_ids),balance(total,'securities','USD',group.profile_ids),balance(total,'cash','KRW',group.profile_ids),balance(total,'cash','USD',group.profile_ids),total.equity_krw,total.status==='calculated'?'산출액':'부분 조회']);
   }
   const body=document.getElementById('positionList');body.replaceChildren();
-  for(const row of data.positions.filter(row=>!selected||row.profile_id===selected)){
+  for(const row of data.positions.filter(row=>inScope(row.profile_id,selected))){
     const denominator=Number(displayedTotals?.securities[row.currency]??subset(ids,'securities',row.currency));const value=Number(row.market_value);const weight=row.market_value!=null&&!row.stale&&Number.isFinite(denominator)&&denominator>0&&Number.isFinite(value)?`${(value/denominator*100).toFixed(2)}%`:'—';
     addCells(body,[profileNames[row.profile_id]||'계좌',row.stale?'지난 결과':row.balance_status==='needs_confirmation'?'수동 · 재확인 필요':row.source==='api'?'API 자동 조회':'수동 입력',(row.currency==='KRW'?stockLabel(row.symbol,row.currency,row.name):row.symbol+(row.name?` · ${row.name}`:'')),row.quantity,row.average_price,`${shown(row.last_price)} · ${row.source==='api'?'API 잔고':row.quote_source||'미확인'}`,row.reference_market_value!=null?`참고 ${row.reference_market_value} · 합계 제외`:row.market_value,row.unrealized_pl,weight,row.currency,row.source==='manual'?`${shown(row.input_as_of)} / 시세 ${shown(row.quote_as_of||row.quote_received_at)}`:shown(row.as_of)]);
   }
@@ -189,15 +187,23 @@ async function loadPortfolio(){
     const filter=document.getElementById('portfolioFilter');const previous=filter.value;filter.replaceChildren();
     const all=document.createElement('option');all.value='';all.textContent='전체 계좌';filter.append(all);
     for(const p of Object.values(profileRows))filter.add(new Option(p.label,p.id));
-    filter.value=profileRows[previous]?previous:'';drawOverview();renderPortfolio(data);drawRisk();
-    if(view==='dividend')loadDividends();
+    for(const group of data.groups)if(group.level!=='account'){
+      const label=group.level==='broker'?'증권사 · '+brokerLabel(group.key):'명의자 · '+group.key;
+      filter.add(new Option(label,group.scope));
+    }
+    filter.value=previous;
+    if(filter.selectedIndex<0)filter.value='';
+    analysisFailure='';
+    drawOverview();renderPortfolio(data);drawRisk();
+    if(!txEl('tx').hidden&&previous!==filter.value)openTransactions();
+    if(view==='gain')loadDividends();
     analysisFailure='';
     try{await updateHistory()}catch{
       analysisFailure='기록 갱신 실패 · 이전 차트는 참고용입니다.';
       status('fresh',analysisFailure,true);
     }
   }catch(error){analysisFailure='갱신 실패 · 기존 표시값은 참고용';status('portfolioStatus',error.message,true);status('fresh',analysisFailure,true)}
-  finally{txEl('reload').disabled=false;portfolioBusy=false;drawAnalysis();if(portfolioQueued){portfolioQueued=false;loadPortfolio()}}
+  finally{txEl('reload').disabled=false;portfolioBusy=false;if(!analysisFailure)status('fresh',kst(portfolioCache?.as_of)+' 기준');drawAnalysis();if(portfolioQueued){portfolioQueued=false;loadPortfolio()}}
 }
 document.getElementById('loadPortfolio').addEventListener('click',loadPortfolio);
 setInterval(()=>{if(!document.hidden&&Date.now()-lastPortfolioRefresh>=10*60*1000)loadPortfolio()},60*1000);
@@ -205,24 +211,43 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now(
 
 const txEl = id => document.getElementById(id);
 function resetLedger() {
+  transactions=[];
+  txEl('ledgerTools').open=false;
   txEl('txOverview').hidden=true;
   for (const id of ['txAt','txKrw','txUsd','txPositions','txFile']) txEl(id).value='';
   txEl('txComplete').checked=false;
   for (const id of ['txRows','txReport','txStatus','txInfo']) txEl(id).replaceChildren();
 }
-function openTransactions(){
-  const select=txEl('txAccount');
-  select.replaceChildren();
-  for(const p of Object.values(profileRows)) {
-    if(p.authorized) select.add(new Option([p.label,p.owner_label,p.broker].filter(Boolean).join(' · '),p.id));
+const kinds={BUY:'매수',SELL:'매도',DEPOSIT:'입금',WITHDRAWAL:'출금',EXCHANGE_IN:'환전 입금',
+  EXCHANGE_OUT:'환전 출금',TRANSFER_IN:'이체 입금',TRANSFER_OUT:'이체 출금',DIVIDEND:'배당',INTEREST:'이자',FEE:'수수료',TAX:'세금'};
+for(const [key,name] of Object.entries(kinds))txEl('txKind').add(new Option(name,key));
+let skipped=0;
+function renderTransactions(){
+  const body=txEl('txRows'),q=txEl('txQuery').value.trim().toUpperCase(),kind=txEl('txKind').value;
+  body.replaceChildren();
+  const rows=transactions.filter(r=>(!kind||r.kind===kind||r.kind===kinds[kind])&&
+    [r.symbol,stockLabel(r.symbol,r.currency)].join(' ').toUpperCase().includes(q));
+  for(const r of rows){
+    const name=stockLabel(r.symbol,r.currency);
+    addCells(body,[profileNames[r.profile||scope()],r.trade,r.settlement,kinds[r.kind]||r.kind,
+      !r.symbol||name===r.symbol?name:name+' '+r.symbol,r.quantity,r.currency,r.amount,
+      shown(r.state)+(r.repeated?' · API 반복 확인':r.duplicate?' · 중복 후보':''),r.source]);
   }
+  status('txStatus',rows.length+'건 · 명세서 확인 '+rows.filter(r=>r.state==='명세서 대조 완료').length+'건'+
+    (skipped?' · 권한 미확인 '+skipped+'계좌 제외':''));
+}
+txEl('txQuery').oninput=txEl('txKind').onchange=renderTransactions;
+function openTransactions(){
   resetLedger();
   ledgerAction('list');
-};
-txEl('txAccount').onchange=()=>{resetLedger();ledgerAction('list')};
-for(const button of document.querySelectorAll('#tx button')) button.onclick=()=>ledgerAction(button.dataset.action);
+}
+for(const button of document.querySelectorAll('#tx button[data-action]'))button.onclick=()=>ledgerAction(button.dataset.action);
 async function ledgerAction(action) {
-  const profile=txEl('txAccount').value;
+  const profile=scope(),single=!!profileRows[profile]?.authorized;
+  txEl('ledgerTools').hidden=!single;
+  if(!single&&action!=='list')return;
+  if(!single)action='list_scope';
+  transactions=[];skipped=0;
   const toss=profileRows[profile]?.broker==='toss' && profileRows[profile]?.mode==='api';
   txEl('txExec').hidden=!toss;
   txEl('txSnapshot').hidden=profileRows[profile]?.mode!=='api'||profileRows[profile]?.environment!=='real';
@@ -236,8 +261,8 @@ async function ledgerAction(action) {
   txEl('statement').hidden=profileRows[profile]?.mode!=='manual';
   txEl('statementResult').replaceChildren();
   txEl('approve').hidden=true;
-  if(!profile) return status('txStatus','등록된 계좌를 선택하세요.');
-  const controls=document.querySelectorAll('#tx input,#tx select,#tx button,#tx textarea,nav button');
+  if(!single)status('txBasis','토스는 결제일, 한투는 주문일, 수동은 입력일 기준입니다. 동기화·CSV·검산은 상단에서 권한이 확인된 개별 계좌를 선택하세요.');
+  const controls=document.querySelectorAll('#tx input,#tx select,#tx button,#tx textarea,#dock button,header button:not(:disabled)');
   controls.forEach(el=>el.disabled=true);
   status('txStatus','처리 중…');
   txEl('txReport').replaceChildren();
@@ -268,6 +293,15 @@ async function ledgerAction(action) {
       });
     }
     const value=await api('/api/ledger',data);ledgerKey='';historyKey='';
+    const manual=action==='executions'?[]:(portfolioCache?.trades||[]).filter(t=>
+      profileRows[t.profile_id]?.authorized&&inScope(t.profile_id,profile)&&
+      (!data.start||t.trade_date>=data.start)&&(!data.end||t.trade_date<=data.end)
+    ).map(t=>({profile:t.profile_id,trade:t.trade_date,kind:t.side,symbol:t.symbol,quantity:t.quantity,
+      currency:t.currency,amount:null,state:'미검증 · 단가 '+t.price+' · 비용 '+t.fee,source:'수동 입력'}));
+    transactions=value.rows.concat(manual).sort((a,b)=>(b.trade||b.settlement||'').localeCompare(a.trade||a.settlement||''));
+    skipped=value.skipped||0;
+    renderTransactions();
+    if(!single)return;
     if(value.statement){
       const {proof,confirmed,totals}=value.statement;
       txEl('approve').dataset.proof=proof;txEl('approve').hidden=confirmed;
@@ -284,8 +318,6 @@ async function ledgerAction(action) {
     txEl('txOverview').hidden=false;
     txEl('txInfo').textContent=(value.automatic?'API 기초잔고 · 오늘까지 동기화 시 자동 검산 · ':'기초잔고 기준 시각 · ')+
       (value.baseline||'등록 대기')+(value.unknown.length?' · 예수금 미확인 '+value.unknown.join(', '):'');
-    for(const r of value.rows) addCells(txEl('txRows'),[r.trade,r.settlement,r.kind,stockLabel(r.symbol,r.currency),r.quantity,r.currency,r.amount,r.repeated ? shown(r.state)+' · API 반복 확인' : r.duplicate ? shown(r.state)+' · 중복 후보' : r.state,r.source]);
-    status('txStatus',value.rows.length+'건 · 명세서 확인 '+value.rows.filter(r=>r.state==='명세서 대조 완료').length+'건');
     if(value.result) {
       const r=value.result;
       const labels={BUY:'매수',SELL:'매도',DEPOSIT:'입금',WITHDRAWAL:'출금',
@@ -344,7 +376,7 @@ function route(page,pop=false){
     if(active)button.setAttribute('aria-current','page');else button.removeAttribute('aria-current');
   }
   txEl('extras').open=false;
-  for(const b of txEl('dock').children)b.setAttribute('aria-pressed',String(b.dataset.go===page));
+  pageHeading(page);
   window.scrollTo(0,0);
   if(page==='overview'&&portfolioCache)drawOverview();
   if(page==='portfolioPage'&&scope()){
@@ -354,14 +386,26 @@ function route(page,pop=false){
     }
   }
   if(page==='tx')openTransactions();else resetLedger();
+  if(page==='positions')drawTable();
   if(page==='market'&&book)loadQuotes();
 }
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>route(b.dataset.page));
 document.documentElement.classList.toggle('light',localStorage.theme==='light');
 txEl('theme').onclick=()=>{localStorage.theme=document.documentElement.classList.toggle('light')?'light':'dark';if(portfolioCache)drawOverview()};
-txEl('reload').onclick=loadPortfolio;
+txEl('reload').onclick=async()=>{await loadPortfolio();if(!txEl('tx').hidden)await ledgerAction('list')};
 // The selected account is shared by the summary, chart, table and balance details.
 const scope=()=>txEl('portfolioFilter').value;
+const brokerLabel=key=>({kis:'한국투자증권',toss:'토스증권',samsung:'삼성증권',esop:'우리사주조합'})[key]||key;
+const scopeLabel=()=>txEl('portfolioFilter').selectedOptions[0]?.text||'전체 계좌';
+const scopeGroup=id=>portfolioCache?.groups.find(g=>(g.scope||g.key)===id);
+const scopeTotals=id=>id?scopeGroup(id)?.totals:portfolioCache?.totals;
+const inScope=(pid,id=scope())=>!id||pid===id||!!scopeGroup(id)?.profile_ids.includes(pid);
+let selectedAccount='',transactions=[];
+function chooseScope(id){
+  drawer.close();
+  txEl('portfolioFilter').value=id;
+  changeScope();
+}
 let currentRows=[];
 const amountText=(n,digits=2)=>n==null?'—':Number(n).toLocaleString('ko-KR',{maximumFractionDigits:digits});
 const signed=n=>n==null?'—':(n>0?'+':'')+won(n);
@@ -374,7 +418,9 @@ let view='home',showPrices=false,divData=null,divRequest=0;
 let allTime=false,ascending=false,showReturns=false;
 const drawer=txEl('drawer');
 function manageAccount(mode,id){
-  drawer.close();route('portfolioPage');registration(mode);
+  drawer.close();
+  if(id){selectedAccount=id;chooseScope(id)}
+  route('portfolioPage');registration(mode);
   if(id){txEl('editProfiles').value=id;fillEdit();txEl('editBox').open=true;txEl('editBox').scrollIntoView()}
 }
 txEl('choose').onclick=()=>{showReturns=false;if(portfolioCache)drawAccounts();drawer.showModal()};
@@ -388,38 +434,46 @@ txEl('daySummary').onclick=()=>{
   txEl('daySummary').setAttribute('aria-expanded',String(!m.hidden));
 };
 txEl('gainMode').onclick=()=>{
-  allTime=!allTime;status('gainMode',allTime?'총 수익':'일간 수익');
+  allTime=!allTime;status('gainMode',allTime?'평가손익':'일간 변동');
   txEl('gainMode').setAttribute('aria-pressed',String(allTime));drawTable();
 };
 txEl('order').onclick=()=>{ascending=!ascending;drawTable()};
-txEl('clearSearch').onclick=()=>{txEl('search').value='';txEl('tools').hidden=true;drawTable()};
+txEl('clearSearch').onclick=()=>{txEl('search').value='';drawTable()};
 for(const b of txEl('dock').children)b.onclick=()=>{
   const page=b.dataset.go;
-  if(page==='quickAdd')return txEl('quickAdd').click();
-  if(page==='search'){
-    route('overview');txEl('tools').hidden=false;txEl('search').focus();txEl('tools').scrollIntoView({block:'center'});return;
-  }
-  if(page==='overview'){if(!analysis.hidden)return closeAnalysis();txEl('clearSearch').click()}
+  if(page==='gain'){route('overview');openAnalysis('gain');return}
   if(page==='portfolioPage')registration('accounts');
   route(page);
 };
+txEl('preferences').onclick=()=>route('settings');
+txEl('mixOpen').onclick=()=>openAnalysis('mix');
+txEl('seeAll').onclick=()=>route('positions');
+txEl('currency').onchange=drawTable;
+txEl('homePeriod').onchange=homeTrend;
+function pageHeading(page){
+  const titles={overview:'자산',positions:'포트폴리오',gain:'성과',portfolioPage:'계좌',tx:'거래내역',
+    performance:'전체 계좌 성과 검산',portfolio:'잔고 상세',settings:'환경설정',assets:'자산 추이',mix:'자산 구성'};
+  status('pageTitle',titles[page]||'JIA');
+  const current=({mix:'overview',assets:'overview',performance:'gain',portfolio:'overview'})[page]||page;
+  for(const b of txEl('dock').children)b.setAttribute('aria-pressed',String(b.dataset.go===current));
+}
 function cashAmounts(accounts,c){
   return accounts.filter(a=>!a.stale&&a.cash[c]?.amount!=null&&['reported','entered'].includes(a.cash[c].status)).map(a=>a.cash[c].amount);
 }
 function drawAccounts(){
   const data=portfolioCache,tabs=txEl('scopes'),scroll=tabs.scrollTop;
   tabs.replaceChildren();
-  status('scopeName',profileRows[scope()]?.label||'총 자산');
+  status('scopeName',scopeLabel());
   txEl('returns').setAttribute('aria-pressed',String(showReturns));
   for(const opt of txEl('portfolioFilter').options){
-    const id=opt.value,p=profileRows[id],rows=groupPositions(data,id);
-    const accounts=data.accounts.filter(a=>!id||a.profile_id===id);
-    const nav=id?data.groups.find(g=>g.level==='account'&&g.key===id)?.totals.equity_krw:data.totals.equity_krw;
-    const stock=data.risk.slices.filter(s=>!id||s.profile===id).map(s=>s.value);
+    const id=opt.value,p=profileRows[id],rows=showReturns?groupPositions(data,id):[];
+    const accounts=data.accounts.filter(a=>inScope(a.profile_id,id));
+    const nav=scopeTotals(id)?.equity_krw;
+    const stock=data.risk.slices.filter(s=>inScope(s.profile,id)).map(s=>s.value);
     const cash=cashAmounts(accounts,'KRW');
     if(Number(data.totals.fx_rate)>0)cash.push(...cashAmounts(accounts,'USD').map(v=>v*data.totals.fx_rate));
     const amount=nav??total([...stock,...cash]);
-    const row=node('div',''),b=node('button',''),title=node('span',id?opt.text:'총 자산');
+    const row=node('div',''),b=node('button',''),title=node('span',opt.text);
     if(p?.mode==='manual')title.append(node('small','수동'));
     const icon=node('b',({toss:'토',kis:'한',samsung:'삼',esop:'우'})[p?.broker]||(id?'계':'↗'));
     icon.className='emblem '+(p?.broker||'jia');
@@ -428,9 +482,9 @@ function drawAccounts(){
       won(amount)+(nav==null&&amount!=null?' · 소계':''));
     if(showReturns)result.className=tone(gain);
     b.append(icon,title,result);b.setAttribute('aria-pressed',String(scope()===id));
-    b.onclick=()=>{drawer.close();txEl('portfolioFilter').value=id;changeScope();if(analysis.hidden)route('overview')};
+    b.onclick=()=>chooseScope(id);
     row.append(b);
-    if(id){
+    if(p){
       const edit=node('button','•••');edit.setAttribute('aria-label',opt.text+' 편집');
       edit.onclick=()=>manageAccount('accounts',id);row.append(edit);
     }
@@ -443,17 +497,17 @@ function gainText(change,base){
 }
 function drawSummary(selected){
   const rows=currentRows.filter(r=>r.day!=null);
-  const partial=rows.length<currentRows.length||portfolioCache.errors.some(e=>!scope()||!e.profile_id||scope()===e.profile_id);
+  const partial=rows.length<currentRows.length||portfolioCache.errors.some(e=>!e.profile_id||inScope(e.profile_id));
   const change=total(rows.map(r=>r.day)),base=total(rows.map(r=>r.dayBase));
   const result=node('strong',change==null?'비교 대기':gainText(change,base));result.className=tone(change);
-  txEl('daySummary').replaceChildren(result,node('span',partial&&rows.length?'일간 수익 일부 ⓘ':'일간 수익 ⓘ'));
-  status('method','일간 수익은 전일 마지막 기록('+kst(portfolioCache.marks?.at)+') 대비 수량이 같은 보유주식의 원화 평가 변동입니다. 환율 변동을 포함하며 매매·분할은 보정하지 않습니다. 총 수익은 보유분 평가손익입니다. — 표시는 비교 자료 부족입니다.');
+  txEl('daySummary').replaceChildren(result,node('span',partial&&rows.length?'일간 평가 변동 일부 ⓘ':'일간 평가 변동 ⓘ'));
+  status('method','일간 평가 변동은 전일 마지막 기록('+kst(portfolioCache.marks?.at)+') 대비 수량이 같은 보유주식의 원화 평가 변동입니다. 환율 변동을 포함하며 매매·분할은 보정하지 않습니다. 평가손익은 보유분 평가손익입니다. — 표시는 비교 자료 부족입니다.');
   const money=txEl('moneyRows');money.replaceChildren();
   for(const c of ['KRW','USD']){
     const values=cashAmounts(selected,c),amount=total(values);
     const line=node('div',''),icon=node('b',c==='USD'?'$':'₩');icon.className='emblem '+c;
     line.append(icon,node('span',c==='USD'?'달러':'원화'),node('strong',amount==null?'미확인':
-      (c==='USD'?'$'+amountText(amount):won(amount))+(values.length<selected.length?' · 일부':'')));
+      (c==='USD'?'$'+amountText(amount):won(amount))+(values.length<Object.keys(profileRows).filter(pid=>inScope(pid)).length?' · 일부':'')));
     money.append(line);
   }
 }
@@ -534,14 +588,14 @@ function drawDividends(){
   const c=txEl('divCurrency').value,id=scope(),year=txEl('divYear').value;
   const values=Array(12).fill(null);
   const list=txEl('divRows'),chart=txEl('divChart');list.replaceChildren();chart.replaceChildren();
-  const rows=divData.months.filter(([pid,m,unit])=>(!id||pid===id)&&unit===c&&m.startsWith(year));
+  const rows=divData.months.filter(([pid,m,unit])=>inScope(pid,id)&&unit===c&&m.startsWith(year));
   for(const [pid,m,,v] of rows){
     const i=Number(m.slice(-2))-1;
     values[i]=(values[i]||0)+Number(v);
     const line=node('div','');line.className='pair';
     line.append(node('span',m+' · '+profileNames[pid]),node('strong',amountText(v)+' '+c));list.append(line);
   }
-  const pending=Object.entries(divData.pending).filter(([pid])=>!id||pid===id).reduce((n,[,v])=>n+v,0);
+  const pending=Object.entries(divData.pending).filter(([pid])=>inScope(pid,id)).reduce((n,[,v])=>n+v,0);
   status('divSum',rows.length?amountText(total(values.filter(x=>x!=null)))+' '+c:'이 기간에 확정된 배당 기록이 없습니다.');
   status('divHint','전체 기간 검토 대기 '+pending+'건 · 원장에 확정된 입금만 표시합니다. 누락된 월은 0으로 계산하지 않습니다.');
   chart.hidden=!rows.length;
@@ -564,7 +618,7 @@ function groupPositions(data,id){
   const groups=new Map();
   const byProfile=new Map((data.marks?.rows||[]).map(m=>[[m.profile,m.currency,m.symbol].join(':'),m]));
   for(const row of data.positions){
-    if(id&&row.profile_id!==id)continue;
+    if(!inScope(row.profile_id,id))continue;
     const key=row.currency+'-'+row.symbol;
     if(!groups.has(key))groups.set(key,[]);
     groups.get(key).push(row);
@@ -574,7 +628,7 @@ function groupPositions(data,id){
     const valid=rows.filter(p=>!p.stale&&p.balance_status!=='needs_confirmation');
     const rate=currency==='KRW'?1:Number(data.totals.fx_rate)||null;
     const quantity=total(valid.map(p=>p.quantity));
-    const cost=total(valid.map(p=>p.average_price==null?null:p.average_price*p.quantity));
+    const cost=total(valid.map(p=>p.average_price==null||p.quantity==null?null:p.average_price*p.quantity));
     const priced=valid.filter(p=>p.market_value!=null&&rate);
     const value=total(priced.map(p=>p.market_value*rate));
     const profit=total(priced.map(p=>p.unrealized_pl==null?null:p.unrealized_pl*rate));
@@ -582,7 +636,7 @@ function groupPositions(data,id){
     const price=quote?.last_price??null;
     const invested=total(priced.map(p=>p.cost!=null?Number(p.cost)*rate:
       p.average_price!=null&&p.quantity!=null?Number(p.average_price)*Number(p.quantity)*rate:null));
-    const marks=rows.map(p=>byProfile.get([p.profile_id,currency,symbol].join(':')));
+    const marks=rows.map(p=>valid.includes(p)&&byProfile.get([p.profile_id,currency,symbol].join(':')));
     const day=total(marks.map(m=>m?.change)),dayBase=total(marks.map(m=>m?.basis));
     const local=marks[rows.indexOf(quote)]?.local;
     return {key,rows,symbol,currency,day,dayBase,local,quoteProfile:quote?.profile_id,invested,return:invested>0&&profit!=null?profit/invested:null,name:stockLabel(symbol,currency,rows[0].name),quantity,price,value,profit,
@@ -592,12 +646,12 @@ function groupPositions(data,id){
 function drawOverview(){
   if(!portfolioCache)return;
   const {risk,totals,as_of,errors,accounts,fx}=portfolioCache;
-  const id=scope(),selected=accounts.filter(a=>!id||a.profile_id===id);
+  const id=scope(),selected=accounts.filter(a=>inScope(a.profile_id,id));
   drawAccounts();
   currentRows=groupPositions(portfolioCache,id);
-  const slices=risk.slices.filter(s=>!id||s.profile===id);
-  const equity=id?portfolioCache.groups.find(g=>g.level==='account'&&g.key===id)?.totals.equity_krw:totals.equity_krw;
-  const stock=total(slices.map(s=>s.value))??(id?null:totals.observed_securities_krw);
+  const slices=risk.slices.filter(s=>inScope(s.profile,id));
+  const equity=scopeTotals(id)?.equity_krw;
+  const stock=total(slices.map(s=>s.value))??(scopeTotals(id)?.observed_securities_krw);
   const money=[];
   for(const a of selected.filter(a=>!a.stale)){
     for(const [c,cash] of Object.entries(a.cash)){
@@ -626,12 +680,12 @@ function drawOverview(){
   hero.tabIndex=0;hero.setAttribute('role','button');hero.setAttribute('aria-controls','cashBreakdown');
   hero.setAttribute('aria-expanded',String(!panel.hidden));
   const caption=hero.querySelector('small');
-  caption.textContent=equity==null?'소계 · 미확인 잔고 제외':'';
+  caption.textContent=equity==null?'확인 자산 소계 · 미확인 제외':'순자산 · 앱 대조 전';
   hero.append(caption);
   cards.classList.toggle('expanded',!panel.hidden);
   hero.onclick=()=>{panel.hidden=!panel.hidden;cards.classList.toggle("expanded",!panel.hidden);hero.setAttribute('aria-expanded',String(!panel.hidden))};
   hero.onkeydown=e=>{if(['Enter',' '].includes(e.key)){e.preventDefault();hero.click()}};
-  status('fresh',kst(as_of)+' 기준');
+  status('fresh',analysisFailure||(portfolioBusy?'계좌와 기록 갱신 중…':kst(as_of)+' 기준'),!!analysisFailure);
   status('overviewFx','USD/KRW '+amountText(totals.fx_rate)+' · 원화 기준');
   status('exchange','USD/KRW '+shown(totals.fx_rate)+' · '+shown(fx?.source)+' · '+kst(fx?.received_at||fx?.as_of));
   const alerts=txEl('alerts');alerts.replaceChildren();
@@ -639,16 +693,20 @@ function drawOverview(){
     const issues=missingLabels(a,true);
     if(issues.length)alerts.append(node('p',profileNames[a.profile_id]+' · '+issues.join(' / ')));
   }
-  if(!selected.length)alerts.append(node('p',id?'해당 계좌 조회 실패 · 연결 확인 필요':'계좌·종목 등록에서 계좌를 추가하세요.'));
-  for(const e of errors)if(!id||!e.profile_id||e.profile_id===id)alerts.append(node('p',e.message));
+  if(!selected.length)alerts.append(node('p',Object.keys(profileRows).length?'잔고 조회 실패 · 연결 확인 필요':'계좌 메뉴에서 계좌를 추가하세요.'));
+  for(const e of errors)if(!e.profile_id||inScope(e.profile_id,id))alerts.append(node('p',e.message));
   txEl('caveats').hidden=!alerts.childNodes.length;
   txEl('addFirst').hidden=Object.keys(profileRows).length>0;
   status('reviewLabel','확인할 잔고 및 연결 상태 ('+alerts.childNodes.length+')');
-  if(view==='dividend')drawDividends();
+  drawWorkspace(stock,cash,selected);
   drawTable();drawAnalysis();
 }
 function changeScope(){
-  txEl('search').value='';allocationKey=null;
+  allocationKey=null;
+  if(!portfolioCache)return;
+  if(!txEl('tx').hidden)openTransactions();
+  if(!txEl('portfolioPage').hidden)registration('accounts');
+  if(scope()&&!txEl('performance').hidden){route('overview');openAnalysis('gain')}
   renderPortfolio(portfolioCache);drawOverview();
 }
 function drawTable(){
@@ -656,15 +714,15 @@ function drawTable(){
   const expanded=new Set([...body.querySelectorAll('details[open]')].map(el=>el.dataset.key));
   body.replaceChildren();
   const query=txEl('search').value.trim().toLowerCase();
-  const rows=currentRows.filter(r=>(r.symbol+' '+r.name+' '+r.currency).toLowerCase().includes(query));
-  const key=!allTime&&!showPrices&&sort==='profit'?'day':sort;
-  status('order',({value:'평가액',name:'이름',profit:key==='day'?'일간손익':'평가손익',return:'평가수익률'})[sort]+(ascending?' ↓':' ↑'));
+  const rows=currentRows.filter(r=>(!txEl('currency').value||r.currency===txEl('currency').value)&&(r.symbol+' '+r.name+' '+(r.rows[0].name||'')+' '+r.currency).toLowerCase().includes(query));
+  status('order',({value:'평가액',name:'이름',profit:'평가손익',day:'일간 변동',return:'평가수익률'})[sort]+(ascending?' ↑':' ↓'));
   rows.sort((a,b)=>{
-    if(a[key]==null||b[key]==null)return Number(a[key]==null)-Number(b[key]==null);
-    return (ascending?-1:1)*(sort==='name'?a.name.localeCompare(b.name,'ko'):b[key]-a[key]);
+    if(a[sort]==null||b[sort]==null)return Number(a[sort]==null)-Number(b[sort]==null);
+    return (ascending?-1:1)*(sort==='name'?b.name.localeCompare(a.name,'ko'):b[sort]-a[sort]);
   });
-  status('assetCount',String(rows.length));
+  status('assetCount',rows.length+'개');
   const denominator=total(currentRows.map(r=>r.value).filter(v=>v!=null));
+  desktopStocks(rows,denominator,expanded);
   function line(r,tag,label){
     const el=node(tag,'');el.className='position'+(label?' child':'');
     const money=n=>n==null?'—':(r.currency==='USD'?'$':'₩')+amountText(n,r.currency==='USD'?4:2);
@@ -672,7 +730,7 @@ function drawTable(){
     const mark=node('b',r.name.slice(0,2).toUpperCase());mark.setAttribute('aria-hidden','true');
     mark.className='emblem dot'+([...r.symbol].reduce((n,c)=>n+c.charCodeAt(0),0)%5);
     first.title=label||r.name;
-    const sub=r.partial?'일부 평가 제외':showPrices?money(r.average):amountText(r.quantity,6)+'주';
+    const sub=r.partial?(r.rows.every(x=>x.stale)?'지난 잔고 · 제외':'일부 평가 제외'):showPrices?money(r.average):amountText(r.quantity,6)+'주';
     first.append(mark,name,node('small',sub));
     if(showPrices){quoteLine(el,first,r,money);return el}
     const value=node('span',r.value==null?'—':won(r.value));
@@ -688,7 +746,7 @@ function drawTable(){
       const x=row.rows[0],unit=x.currency==='USD'?'USD':'KRW';
       const info=node('p',[profileNames[x.profile_id],x.source==='manual'?'수동':'API',
         '수량 '+amountText(x.quantity,8)+'주','주식 비중 '+(denominator>0&&row.value!=null?pct(row.value/denominator):'—'),'평균단가 '+amountText(x.average_price,4)+' '+unit,
-        '현재가 '+amountText(x.last_price,4)+' '+unit,'잔고 기준 '+kst(x.input_as_of||x.as_of)].join(' · '));
+        (x.stale?'과거 가격 ':'현재가 ')+amountText(x.last_price,4)+' '+unit,'잔고 기준 '+kst(x.input_as_of||x.as_of)].join(' · '));
       info.className='rowInfo';d.append(info);
     }else for(const child of row.rows){
       const single=groupPositions({...portfolioCache,positions:[child]},'')[0];
@@ -715,7 +773,9 @@ function openAnalysis(tab,pop=false){
       history.pushState({analysis:true},'','#analysis/'+tab);
     }else history.replaceState(history.state,'','#analysis/'+tab);
   }
+  pageHeading(tab);
   view=tab;
+  if(tab==='gain')loadDividends();
   txEl('overview').hidden=true;analysis.hidden=false;
   for(const [key,id] of Object.entries(panels))txEl(id).hidden=key!==view;
   pressed('views',tab);drawAnalysis();
@@ -785,14 +845,15 @@ function historyBasis(source){
 }
 function drawAnalysis(){
   if(analysis.hidden)return;
-  status('analysisScope',(profileRows[scope()]?.label||'전체')+' ⌄');
+  status('analysisScope',(scopeLabel())+' ⌄');
   const warning=txEl('analysisStatus');
-  const incomplete=portfolioCache?.errors.some(e=>!scope()||!e.profile_id||scope()===e.profile_id);
+  const incomplete=portfolioCache?.errors.some(e=>!e.profile_id||inScope(e.profile_id));
   warning.hidden=!!portfolioCache&&!!book&&!incomplete&&!analysisFailure;
   warning.textContent=analysisFailure||(incomplete?'일부 계좌 조회 실패 · 확인된 항목만 표시':portfolioBusy?'기록 조회 중…':'기록 확인 대기');
   if(!portfolioCache)return;
   if(['gain','assets'].includes(view))requestHistory();
-  if(view==='gain'){drawGains();drawReturns()}
+  txEl('verifyReturns').hidden=!!scope();
+  if(view==='gain'){drawGains();drawReturns();drawDividends()}
   if(view==='assets')drawTrend();
   if(view==='mix')drawAllocation();
 }
@@ -833,7 +894,7 @@ function tradeResults(data){
   output.replaceChildren();
   if(period.reason)output.append(node('p','기간 수익률 대기 · '+tradeProblems[period.reason]));
   else{
-    output.append(tradeLine('기간 수익률',pct(Number(period.rate)),period.rate),tradeLine('기간 손익',signed(period.profit),period.profit),
+    output.append(tradeLine('입출금 조정 수익률',pct(Number(period.rate)),period.rate),tradeLine('기간 누적 투자손익',signed(period.profit),period.profit),
       tradeLine('외부 순입금',signed(period.flow)),node('p',period.method==='attested'?'검산된 종료 시점 외부 흐름 기준':'일별 수정 디츠 수익률 연결 · 거래 시각 가중'));
   }
   let any=false;
@@ -938,7 +999,7 @@ function drawGains(){
     const name=node('span',r.name);name.className='name';name.title=r.name;
     line.append(icon,name,resultText(change,basis));list.append(line);
   }
-  const partial=changes.length!==rows.length;
+  const partial=changes.length!==rows.length||portfolioCache.errors.some(e=>!e.profile_id||inScope(e.profile_id));
   txEl('gainTotal').replaceChildren(node('span',partial&&changes.length?'평가수익 · 일부':'평가수익'),
     changes.length?resultText(total(changes),total(bases)):node('span','비교 대기'));
   status('gainHint',overall?'확인된 보유분의 취득원가 대비 평가손익입니다.':
@@ -956,6 +1017,8 @@ function calendar(range,anchor){
   const slots=[];
   if(range==='year'){
     for(let i=year-9;i<=year;i++)slots.push({key:String(i),label:String(i)});
+  }else if(range==='quarter'){
+    for(let i=1;i<=4;i++)slots.push({key:year+'Q'+i,label:i+'분기'});
   }else if(range==='month'){
     for(let i=1;i<=12;i++)slots.push({key:year+'-'+String(i).padStart(2,'0'),label:i+'월'});
   }else{
@@ -966,6 +1029,7 @@ function calendar(range,anchor){
   return {slots,label:range==='day'?year+'년 '+month+'월':range==='year'?(year-9)+' – '+year+'년':year+'년'};
 }
 function slotKey(range,stamp){
+  if(range==='quarter')return stamp.slice(0,4)+'Q'+Math.ceil(Number(stamp.slice(5,7))/3);
   if(range==='week')return shifted(stamp,-((asDay(stamp).getUTCDay()+6)%7));
   return stamp.slice(0,{month:7,year:4,day:10}[range]);
 }
@@ -1002,7 +1066,7 @@ function drawReturns(){
     b.disabled=!data.length||(dir<0?slots[0].key<=slotKey(range,data[0].end):slots.at(-1).key>=slotKey(range,latest));
     b.onclick=()=>{calendarCursor=dayKey(new Date(Date.UTC(+cursor.slice(0,4),+cursor.slice(5,7)-1+dir*step,1)));drawReturns()};
   }
-  const title={day:'일별',week:'주별',month:'월별',year:'연별'}[range]+' '+({estimate:'추정 순자산 손익',stocks:'주식 손익',nav:'순자산 손익',marks:'평가수익'})[source];
+  const title={day:'일별',week:'주별',month:'월별',quarter:'분기별',year:'연별'}[range]+' '+({estimate:'추정 순자산 손익',stocks:'주식 손익',nav:'순자산 손익',marks:'평가수익'})[source];
   status('tableTitle',title);
   const list=txEl('returnList');list.replaceChildren();
   const available=slots.filter(p=>p.change!=null);
@@ -1163,7 +1227,7 @@ function drawAllocation(){
   const key=selections.mixBy,data=portfolioCache,parts=new Map();
   const colors=['#1851ed','#067eff','#a8d5ff','#ff60aa','#fba5d7','#ffe1eb','#0e879f','#5bc7ad','#7c6acf','#ffc057'];
   function add(pid,c,asset,name,value,cash=false){
-    if(scope()&&scope()!==pid)return;
+    if(!inScope(pid))return;
     const type=cash?'현금':c==='KRW'?'국내 주식':'해외 주식';
     const code={symbol:asset,account:pid,currency:c,type}[key];
     const title={symbol:name,account:profileNames[pid],currency:c,type}[key];
@@ -1172,10 +1236,10 @@ function drawAllocation(){
   }
   const names=new Map(currentRows.map(r=>[r.key,r.name]));
   for(const x of data.risk.slices)add(x.profile,x.currency,x.currency+':'+x.symbol,names.get(x.currency+'-'+x.symbol)||stockLabel(x.symbol,x.currency),x.value);
-  let partial=data.positions.some(p=>(!scope()||p.profile_id===scope())&&
+  let partial=data.positions.some(p=>inScope(p.profile_id)&&
     (p.stale||p.balance_status==='needs_confirmation'||p.market_value==null||(p.currency==='USD'&&!Number(data.totals.fx_rate))));
   for(const a of data.accounts){
-    if(scope()&&a.profile_id!==scope())continue;
+    if(!inScope(a.profile_id))continue;
     for(const c of ['KRW','USD']){
       const rate=c==='KRW'?1:Number(data.totals.fx_rate);
       const amount=total(cashAmounts([a],c));
@@ -1395,3 +1459,151 @@ for(const b of txEl('regTabs').children)b.onclick=()=>registration(b.dataset.reg
 registration('accounts');
 document.addEventListener('click',e=>{if(!txEl('extras').contains(e.target))txEl('extras').open=false});
 document.addEventListener('keydown',e=>{if(e.key==='Escape')txEl('extras').open=false});
+
+// The overview is a projection of the same observation and daily series as the details.
+function homeTrend(){
+  if(!portfolioCache||txEl('overview').hidden)return;
+  const end=todayKey(),days=Number(txEl('homePeriod').value);
+  const records=new Map((book?.charts?.day||[]).map(row=>[row.end,row.assets?.[scope()||'all']]));
+  const points=Array.from({length:days},(_,i)=>{
+    const key=shifted(end,1-days+i),v=records.get(key);
+    return {key,label:key.slice(5).replace('-','.'),value:v==null?null:Number(v)};
+  });
+  const read=p=>status('homePoint',p.key+' · '+won(p.value)+' · 입출금 포함');
+  const last=points.filter(p=>p.value!=null).at(-1);
+  if(last)read(last);else status('homePoint','확인 자산 기록 대기 · 입출금 포함');
+  drawGraph('homeChart',points,'value','base',read);
+}
+new ResizeObserver(homeTrend).observe(txEl('homeChart'));
+function pair(label,value,change){
+  const row=node('div',''),amount=node('strong',value);
+  amount.className=tone(change);row.className='pair';
+  row.append(node('span',label),amount);
+  return row;
+}
+function drawWorkspace(stock,cash,accounts){
+  homeTrend();
+  const split=txEl('split'),sum=total([stock,cash]);
+  split.replaceChildren();
+  if(sum>0&&stock>=0&&cash>=0){
+    const bar=node('progress','');
+    bar.max=sum;bar.value=stock;bar.setAttribute('aria-label','확인 자산 중 주식 비중');
+    split.append(bar,pair('주식 · '+pct(stock/sum),won(stock)),pair('현금 · '+pct(cash/sum),won(cash)));
+  }else split.append(node('p','구성비 확인 대기'));
+  const parts=txEl('byAccount'),top=txEl('topStocks');
+  parts.replaceChildren(node('small','계좌별 확인 자산 · 연결 상태'));
+  const profiles=Object.values(profileRows).filter(p=>inScope(p.id));
+  for(const p of profiles){
+    const account=accounts.find(a=>a.profile_id===p.id);
+    const complete=scopeTotals(p.id)?.equity_krw;
+    const partial=total([...portfolioCache.risk.slices.filter(s=>s.profile===p.id).map(s=>s.value),
+      ...cashAmounts(account?[account]:[],'KRW'),
+      ...(portfolioCache.totals.fx_rate&&account?cashAmounts([account],'USD').map(x=>x*portfolioCache.totals.fx_rate):[])]);
+    const state=!account?'조회 실패':account.stale?'지난 잔고':complete==null?'일부':p.mode==='manual'?'수동':'API';
+    const row=node('button','');
+    const amount=complete??partial;
+    row.append(node('span',p.label+' · '+state),node('strong',won(amount)));
+    row.onclick=()=>chooseScope(p.id);parts.append(row);
+  }
+  top.replaceChildren();
+  const leaders=currentRows.filter(r=>r.value!=null).sort((a,b)=>b.value-a.value).slice(0,5);
+  for(const r of leaders){
+    const button=node('button',''),name=node('span',r.name),value=node('strong',won(r.value));
+    const delta=node('small',signed(r.day));delta.className=tone(r.day);
+    name.append(node('small',r.currency+' · '+amountText(r.quantity,6)+'주'+(r.partial?' · 일부':'')));
+    value.append(delta);
+    const mark=node('b',r.name.slice(0,2));mark.setAttribute('aria-hidden','true');mark.className='emblem '+(r.currency==='USD'?'USD':'samsung');
+    button.append(mark,name,value);
+    button.onclick=()=>{txEl('search').value=r.symbol;txEl('currency').value='';route('positions')};
+    top.append(button);
+  }
+  if(!leaders.length)top.append(node('p','확인된 보유종목이 없습니다.'));
+  drawManagement(profiles,accounts);
+}
+function drawManagement(profiles,accounts){
+  const picker=txEl('accountPicker'),info=txEl('accountInfo');
+  picker.replaceChildren(node('h2','등록 계좌 · '+profiles.length));
+  info.replaceChildren();
+  const selected=profiles.find(p=>p.id===selectedAccount)||profiles[0];
+  for(const p of profiles){
+    const b=node('button',p.label);
+    b.append(node('small',[p.owner_label||'본인',brokerLabel(p.broker),p.mode==='manual'?'수동':'API'].join(' · ')));
+    b.setAttribute('aria-pressed',String(p===selected));
+    b.onclick=()=>{selectedAccount=p.id;drawManagement(profiles,accounts);txEl('accountInfo').focus({preventScroll:matchMedia('(min-width:1024px)').matches})};
+    picker.append(b);
+  }
+  if(!selected){info.append(node('p','API 연결 또는 수동 계좌를 선택해 등록하세요.'));return}
+  const p=selected,id=p.id,a=accounts.find(x=>x.profile_id===id),rows=groupPositions(portfolioCache,id);
+  info.tabIndex=-1;
+  if(info.dataset.profile!==id){
+    info.dataset.profile=id;
+    for(const details of txEl('accountsPanel').querySelectorAll('details'))details.open=false;
+    txEl('editProfiles').value=id;fillEdit();
+    txEl('comparisonForm').reset();txEl('comparisonProfiles').value=id;
+    const stamp=txEl('comparisonForm').elements.as_of;
+    delete stamp.dataset.touched;stamp.value=localNow();
+    status('comparisonStatus','');status('editStatus','');
+  }
+  const state=!a?'잔고 조회 실패':a.stale?'지난 잔고 · 합계 제외':p.connection_state;
+  const valid=rows.filter(r=>!r.partial);
+  const amount=c=>total(cashAmounts(a?[a]:[],c));
+  info.append(node('h2',p.label+' · '+shown(p.account_masked)),node('p',state+' · '+kst(a?.as_of||p.last_checked_at)),
+    pair('순자산 · 앱 대조 전',won(scopeTotals(id)?.equity_krw)),
+    pair('확인 주식',won(total(valid.map(r=>r.value)))),
+    pair('원화 예수금',won(amount('KRW'))),pair('달러 예수금',amount('USD')==null?'미확인':'$'+amountText(amount('USD'))),
+    pair('평가손익',won(total(rows.map(r=>r.partial?null:r.profit)))));
+  if(a){
+    const issues=missingLabels(a);
+    for(const check of a.app_checks||[])issues.push(check.currency+' '+(check.metric==='securities'?'주식':'총액')+' 대조 '+(({match:'일치',mismatch:'불일치',time_gap:'시각 차이'})[check.status]||'미확인'));
+    info.append(node('p',issues.join(' · ')||'증권사 앱 잔고 대조 필요'));
+  }
+  function action(label,fn){
+    const b=node('button',label);b.onclick=fn;info.append(b);
+  }
+  action('수정·삭제',()=>manageAccount('accounts',id));
+  action('앱 잔고 대조',()=>{
+    const target=txEl('comparisonProfiles'),details=target.closest('details');
+    if(target.value!==id)txEl('comparisonForm').reset();
+    target.value=id;details.open=true;details.scrollIntoView();
+  });
+  action('거래·검산',()=>{chooseScope(id);route('tx')});
+  if(p.mode==='api')action('연결 검사',()=>{
+    registration('auto');txEl('testBox').open=true;txEl('profiles').value=id;
+    txEl('check').value='auth';txEl('live').click();txEl('testBox').scrollIntoView();
+  });
+}
+function desktopStocks(rows,denominator,expanded){
+  const head=txEl('stockHead'),body=txEl('stockRows');
+  head.replaceChildren();body.replaceChildren();
+  for(const title of ['종목 / 티커','수량','평균단가','현재가','취득액(원)','평가액(원)','일간 변동','평가손익','수익률','주식 비중'])head.append(node('th',title));
+  function render(r,label){
+    const tr=body.insertRow(),first=tr.insertCell();
+    const money=n=>n==null?'—':(r.currency==='USD'?'$':'₩')+amountText(n,4);
+    const values=[amountText(r.quantity,8),money(r.average),money(r.price),amountText(r.invested,0),amountText(r.value,0),
+      amountText(r.day,0),amountText(r.profit,0),pct(r.return),denominator>0&&r.value!=null?pct(r.value/denominator):'—'];
+    values.forEach((v,i)=>{
+      const cell=tr.insertCell();cell.textContent=v;
+      if(i>=5&&i<=7)cell.className=tone(i===5?r.day:r.profit);
+    });
+    if(label){
+      tr.className='detail';
+      first.append(node('strong',label),node('small',r.rows[0].stale?'지난 잔고 · 제외':kst(r.rows[0].as_of)));
+      return tr;
+    }
+    const b=node('button',r.rows[0].name||r.name);
+    b.append(node('small',r.symbol+' · '+r.currency+(r.partial?' · 일부 평가 제외':'')));
+    first.append(b);
+    const children=r.rows.map(p=>render(groupPositions({...portfolioCache,positions:[p]},'')[0],profileNames[p.profile_id]||'계좌'));
+    function expand(open){
+      b.setAttribute('aria-expanded',String(open));
+      children.forEach(el=>el.hidden=!open);
+      const mobile=[...txEl('holdings').children].find(el=>el.dataset.key===r.key);
+      if(mobile)mobile.open=open;
+    }
+    b.onclick=()=>expand(b.getAttribute('aria-expanded')!=='true');
+    expand(expanded.has(r.key));
+    return tr;
+  }
+  for(const r of rows)render(r);
+  if(!rows.length){const cell=body.insertRow().insertCell();cell.colSpan=10;cell.textContent='표시할 종목이 없습니다.'}
+}

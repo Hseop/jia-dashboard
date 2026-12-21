@@ -98,7 +98,32 @@ def display_row(row):
     return values
 
 
+def list_scope(data):
+    from performance import selected_profiles
+    profiles = selected_profiles(app.all_profiles(), data.get("profile"))
+    start, end = (date.fromisoformat(data[k]) if data.get(k) else None for k in ("start", "end"))
+    if start and end and start > end:
+        raise app.LabError("조회 기간을 확인하세요")
+    rows = []
+    skipped = 0
+    with closing(ledger.connect()) as db:
+        db.execute("BEGIN")
+        for profile in profiles:
+            if not profile["authorized"]:
+                skipped += 1
+                continue
+            for row in ledger_audit.active(db, profile):
+                if start and (not row["day"] or row["day"] < str(start)):
+                    continue
+                if end and (not row["day"] or row["day"] > str(end)):
+                    continue
+                rows.append(dict(display_row(row), profile=profile["id"]))
+    return dict(rows=rows, skipped=skipped)
+
+
 def handle(data):
+    if data["action"] == "list_scope":
+        return list_scope(data)
     pid = data["profile"]
     profile = next((p for p in app.all_profiles() if p["id"] == pid and p["authorized"]), None)
     if not profile:

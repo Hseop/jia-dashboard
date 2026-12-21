@@ -103,6 +103,41 @@ class DashboardTests(unittest.TestCase):
         maintenance.restore(folder)
         self.assertEqual(len(daily.history(self.home)),1)
 
+    def test_workspace_membership_and_ledger_filter(self):
+        profiles = [
+            dict(id="a", owner_label="sample", authorized=True, broker="kis"),
+            dict(id="b", owner_label="sample", authorized=False, broker="toss"),
+            dict(id="c", owner_label="other", authorized=True, broker="kis"),
+        ]
+        with ledger.connect() as db:
+            for p in profiles:
+                ledger.import_data(db, p["id"], b"day,kind,currency,symbol,quantity,amount\n2026-01-01,FEE,KRW,,,-10\n")
+        with patch.object(app, "all_profiles", return_value=profiles):
+            def rows(scope, **filters):
+                return ledger_web.handle(dict(action="list_scope", profile=scope, **filters))
+            self.assertEqual(rows("owner:sample")["skipped"], 1)
+            self.assertEqual([r["profile"] for r in rows("owner:sample")["rows"]], ["a"])
+            self.assertEqual(len(rows("broker:kis")["rows"]), 2)
+            self.assertEqual(rows("broker:unknown")["rows"], [])
+            self.assertEqual(rows("", start="2026-01-02")["rows"], [])
+            self.assertEqual(rows("")["skipped"], 1)
+            import trade_performance
+            self.assertIn("reason",trade_performance.report(app,dict(profile="owner:sample"))["period"])
+
+    def test_empty_workspace_with_isolated_registry(self):
+        import collector
+        with patch.object(app, "DB", self.home / "profiles.sqlite3"), patch.object(app,"keychain",return_value=""):
+            book = collector.dashboard(app, "/api/history", {})
+            self.assertEqual(book["charts"]["quarter"], [])
+            self.assertIsNone(app.portfolio_data()["totals"]["equity_krw"])
+
+    def test_quarter_requires_contiguous_observations(self):
+        import reconstruction
+        from decimal import Decimal as D
+        pair = (D("10"), D(".05"))
+        series = reconstruction.linked({"2026-01-01": pair, "2026-01-03": pair, "2026-04-01": pair})
+        self.assertEqual(series["quarter"], [dict(end="2026-04-01", rate="0.05", change="10")])
+
     def test_analysis_calendar_boundary_and_account_selection(self):
         def record(day, price, quantity="3"):
             a = dict(currency="KRW", symbol="A", quantity="2", profile_id="a",
@@ -124,7 +159,11 @@ class DashboardTests(unittest.TestCase):
         for key, expected in [("year","50"),("quarter","50"),("month","10"),("day","-10")]:
             row,=periods[key]["rows"]
             self.assertEqual((row["profile"],row["change"]),("a",expected))
-        charts=performance.chart_series(self.home)
+        charts=performance.chart_series(self.home, {"owner:sample": ["a","b"], "broker:test": ["a","missing"]})
+        quarter = charts["quarter"][-1]
+        self.assertEqual(quarter["assets"]["owner:sample"], "40250")
+        self.assertNotIn("broker:test", quarter["assets"])
+        self.assertNotIn("owner:sample", quarter["comparison"])
         jan,feb=charts["month"][-2:]
         self.assertEqual(jan["comparison"]["all"]["change"],"40")
         self.assertEqual(jan["comparison"]["all"]["basis"],"30200")

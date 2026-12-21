@@ -174,12 +174,12 @@ def cash_path(rows, checkpoints, window, end):
 def linked(days):
     """Calendar products only for continuous valid intervals, including current partial periods."""
     out={}
-    for name in ('day','week','month','year'):
+    for name in ('day','week','month','quarter','year'):
         buckets={}
         for stamp,pair in days.items():
             d=date.fromisoformat(stamp)
             start={'day':d,'week':d-timedelta(days=d.weekday()),'month':d.replace(day=1),
-                   'year':d.replace(month=1,day=1)}[name]
+                   'quarter':d.replace(month=1+3*((d.month-1)//3),day=1), 'year':d.replace(month=1,day=1)}[name]
             if start not in buckets:
                 buckets[start]=[stamp,ZERO,D(1),d==start]
             b=buckets[start]
@@ -439,7 +439,10 @@ def transfer_costs(rows,splits,prices,sessions,anchor,targets):
 
 
 def build(app,scope):
-    profiles=[p for p in app.all_profiles() if p['authorized'] and (not scope or scope==p['id'])]
+    from performance import selected_profiles
+    profiles = selected_profiles(app.all_profiles(), scope)
+    if not profiles or not all(p['authorized'] for p in profiles):
+        raise ValueError("계좌 권한 확인 필요")
     end=str(datetime.now(daily.KST).date()-DAY)
     estimates=[]
     transfers=[]
@@ -465,9 +468,8 @@ def build(app,scope):
                 if prev in observed and flow is not None and D(observed[prev])>0:
                     profit=D(nav)-D(observed[prev])-D(flow)
                     attested[day]=(profit,profit/D(observed[prev]))
-            elif scope and marks.get(scope) and rate:
-                values=marks[scope][2]
-                observed[day]=str(values['KRW']+values['USD']*D(rate))
+            elif scope and selected and all(marks.values()) and rate:
+                observed[day] = str(sum(m[2]['KRW'] + m[2]['USD']*D(rate) for m in marks.values()))
             snaps.append((tp.timestamp(at),marks))
         for p in profiles:
             pid=p['id']

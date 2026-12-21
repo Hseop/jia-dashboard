@@ -710,21 +710,24 @@ def portfolio_data():
     elif totals["status"] == "complete":
         totals["status"] = "calculated"
     grouped = []
-    for level in ("account", "owner", "broker"):
-        keys = {}
-        for snap in current:
-            profile = next(p for p in profiles if p["id"] == snap["profile_id"])
-            key = snap["profile_id"] if level == "account" else (
-                profile["owner_label"] or ("본인" if profile["relation"] == "self" else snap["profile_id"])) if level == "owner" else snap["broker"]
-            keys.setdefault(key, []).append(snap)
-        for key, members in keys.items():
-            value = aggregate(members, fx)
-            value.pop("positions")
-            if any(member["status"] not in ("calculated", "complete") for member in members):
-                value["status"] = "partial"
-                value["equity_krw"] = None
-            elif value["status"] == "complete": value["status"] = "calculated"
-            grouped.append({"level": level, "key": key, "profile_ids": [member["profile_id"] for member in members], "totals": value})
+    from performance import scope_groups
+    scopes = {p["id"]: [p["id"]] for p in profiles}
+    scopes.update(scope_groups(profiles))
+    for scope, ids in scopes.items():
+        level, key = scope.split(":", 1) if ":" in scope else ("account", scope)
+        members = [snap for snap in current if snap["profile_id"] in ids]
+        value = aggregate(members, fx)
+        value.pop("positions")
+        if (len(members) != len(ids) or any(m["status"] not in ("calculated", "complete") for m in members)
+                or any(e.get("profile_id") in ids for e in errors)):
+            value["status"] = "partial"
+            value["equity_krw"] = None
+            value["observed_securities_krw"] = None
+            for field in ("cash", "securities", "equity", "unrealized_pl"):
+                value[field] = {"KRW": None, "USD": None}
+        elif value["status"] == "complete":
+            value["status"] = "calculated"
+        grouped.append(dict(level=level, key=key, scope=scope, profile_ids=ids, totals=value))
     return {"positions": [row | {"stale": bool(snap.get("stale"))} for snap in snapshots for row in snap["positions"]], "trades": trades, "totals": totals,
             "accounts": snapshots, "groups": grouped, "fx": fx_meta, "errors": errors, "as_of": received_at(),
             "note": "미확인 현금·미결제·수동 계좌를 0으로 취급하지 않습니다. 환산액은 참고 환율 기준이며 완전한 계좌 순자산과 다릅니다."}

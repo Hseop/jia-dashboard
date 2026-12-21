@@ -16,3 +16,9 @@ jobs:
       - run: python -m py_compile app.py lab.py accounting.py portfolio.py keychain.py p1_probe.py
       - run: python -m py_compile *.py
       - run: node --check app.js
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --no-package-lock playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - run: node ui-test.cjs

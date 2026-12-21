@@ -103,20 +103,48 @@ def attribution(home):
     return dict(start=start,end=end,rows=result)
 
 
-def chart_series(home):
+def scope_groups(profiles):
+    """Membership follows the registry, including accounts whose latest fetch failed."""
+    groups = {}
+    for p in profiles:
+        owner = p.get("owner_label") or ("본인" if p.get("relation") == "self" else p["id"])
+        for level, key in (("owner", owner), ("broker", p.get("broker"))):
+            if key:
+                groups.setdefault(level + ":" + key, []).append(p["id"])
+    return groups
+
+
+def selected_profiles(profiles, scope):
+    if not scope:
+        return profiles
+    ids = scope_groups(profiles).get(scope, [scope])
+    return [p for p in profiles if p["id"] in ids]
+
+
+def chart_series(home, groups=None):
     """Calendar buckets in KST. Keep point-in-time marks apart from flow-adjusted gains."""
     import daily
     import json
     from datetime import timedelta
     from collections import defaultdict
-    periods = {k:{} for k in ("day","week","month","year")}
+    periods = {k:{} for k in ("day","week","month","quarter","year")}
     prev = None
     previous_snapshot = None
     pending = {}
     def finish(key):
         if key in pending:
             point, snapshot, anchor = pending[key]
-            point["comparison"] = _comparison_totals(snapshot, anchor)
+            comparison = point["comparison"] = _comparison_totals(snapshot, anchor)
+            for name, ids in (groups or {}).items():
+                for field in ("assets", "stocks", "costs"):
+                    values = point[field]
+                    if all(pid in values for pid in ids):
+                        values[name] = str(sum(D(values[pid]) for pid in ids))
+                if all(pid in comparison for pid in ids):
+                    comparison[name] = dict(
+                        change=str(sum(D(comparison[i]["change"]) for i in ids)),
+                        basis=str(sum(D(comparison[i]["basis"]) for i in ids)),
+                        partial=any(comparison[i]["partial"] for i in ids))
 
     with daily.storage(home) as db:
         for stamp,nav,flow,fx,detail in db.execute("""SELECT day,nav,flow,fx,detail FROM valuation
@@ -151,7 +179,7 @@ def chart_series(home):
                         and D(nav) >= 0 and D(nav)-D(flow) >= 0
                         and (day-date.fromisoformat(prev["day"])).days == 1)
             for key,start in (("day",day),("week",day-timedelta(days=day.weekday())),
-                              ("month",day.replace(day=1)),("year",day.replace(day=1,month=1))):
+                              ("month",day.replace(day=1)),("quarter",day.replace(day=1,month=1+3*((day.month-1)//3))),("year",day.replace(day=1,month=1))):
                 if str(start) not in periods[key]:
                     finish(key)
                     anchor = previous_snapshot if prev and prev["day"] == str(start-timedelta(days=1)) else None

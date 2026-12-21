@@ -451,9 +451,9 @@ def report(app,query):
     start=str(date.fromisoformat(query['start'])) if query.get('start') else None
     if end>str(today) or (start and (start>end or start<'1900-01-02')):
         raise ValueError
-    profiles=[p for p in app.all_profiles() if p['authorized'] and
-              (not query.get('profile') or query['profile']==p['id'])]
-    if not profiles:
+    from performance import selected_profiles
+    profiles = selected_profiles(app.all_profiles(), query.get('profile'))
+    if not profiles or not all(p['authorized'] for p in profiles):
         return dict(accounts=[],period=dict(reason='history'))
     accounts=[]
     events={}
