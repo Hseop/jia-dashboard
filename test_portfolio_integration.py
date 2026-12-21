@@ -219,6 +219,17 @@ class PortfolioIntegrationTests(unittest.TestCase):
             check(0,0,"1247.10")
             self.assertEqual(next(r for r in app.all_manual_holdings()["holdings"] if r["profile_id"]==pid)["quantity"],"5")
 
+    def test_partial_accounts_preserve_only_observed_currency_balances(self):
+        ids = [app.add_profile(dict(label=n, broker="samsung", relation="self", account=n))["id"]
+               for n in ("1111", "2222")]
+        for pid, currency, value in [(ids[0], "KRW", "0"), (ids[0], "USD", "0"), (ids[1], "USD", "5")]:
+            app.save_manual_cash(dict(profile_id=pid, currency=currency, amount=value, as_of=app.received_at()))
+        groups = {g["scope"]: g["totals"] for g in app.portfolio_data()["groups"]}
+        self.assertEqual(groups[ids[0]]["cash"], {"KRW": "0", "USD": "0"})
+        self.assertEqual(groups["broker:samsung"]["cash"], {"KRW": None, "USD": "5"})
+        self.assertIsNone(groups[ids[0]]["equity_krw"])
+        self.assertEqual(groups["broker:samsung"]["status"], "partial")
+
     def test_unknown_cash_and_legacy_journal(self):
         pid = app.add_profile(dict(label="demo",broker="samsung",relation="self",account="1234"))["id"]
         with app.connect() as db:

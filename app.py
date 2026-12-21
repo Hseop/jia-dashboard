@@ -837,7 +837,11 @@ def portfolio_data():
             value["status"] = "partial"
             value["equity_krw"] = None
             value["observed_securities_krw"] = None
-            for field in ("cash", "securities", "equity", "unrealized_pl"):
+            # Missing stock valuations do not invalidate independently observed cash.
+            # aggregate already requires a balance for every member in each currency.
+            if len(members) != len(ids):
+                value["cash"] = {"KRW": None, "USD": None}
+            for field in ("securities", "equity", "unrealized_pl"):
                 value[field] = {"KRW": None, "USD": None}
         elif value["status"] == "complete":
             value["status"] = "calculated"
