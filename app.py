@@ -306,7 +306,7 @@ def _client_as_of(value):
 def recent_manual_input(value, hours=24):
     try:
         at = dt.datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-        return at.tzinfo is not None and dt.datetime.now(dt.timezone.utc) - at <= dt.timedelta(hours=hours)
+        return at.tzinfo is not None and dt.timedelta(0) <= dt.datetime.now(dt.timezone.utc) - at <= dt.timedelta(hours=hours)
     except (TypeError, ValueError, OverflowError):
         return False
 
@@ -651,6 +651,7 @@ def portfolio_data():
             row["as_of"] = at
             if confirmation_expired or row.get("input_as_of") and "T" in row["input_as_of"] and not recent_manual_input(row["input_as_of"]):
                 row["reference_market_value"] = row["market_value"]
+                row["review_reason"] = "quantity" if stale_holdings else "confirmation"
                 row["market_value"] = None
                 row["balance_status"] = "needs_confirmation"
             row["unrealized_pl"] = text(amount(row["market_value"]) - amount(row["cost"])) if row.get("market_value") is not None else None
@@ -767,6 +768,13 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'sha256-" + style_hash + "'; form-action 'self'; frame-ancestors 'none'")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        elif self.path == "/jia.svg":
+            body = (ROOT / "jia.svg").read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "image/svg+xml")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)

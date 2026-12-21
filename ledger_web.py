@@ -112,7 +112,10 @@ def list_scope(data):
             if not profile["authorized"]:
                 skipped += 1
                 continue
-            for row in ledger_audit.active(db, profile):
+            active_rows = ledger_audit.active(db, profile)
+            # Use the same repeated-transaction flags as the individual statement.
+            ledger_audit.mark_repeats(db, profile, active_rows)
+            for row in active_rows:
                 if start and (not row["day"] or row["day"] < str(start)):
                     continue
                 if end and (not row["day"] or row["day"] > str(end)):

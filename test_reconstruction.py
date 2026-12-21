@@ -96,6 +96,14 @@ class Reconstruction(TestCase):
         gap=rec.linked({'2025-01-01':(1,D('.1')),'2025-01-03':(1,D('.1'))})
         self.assertEqual(gap['month'],[])
 
+    def test_stock_series_never_links_different_account_sets(self):
+        values = (D(100), D(0), D(0), False)
+        first = {"2026-01-0"+str(i):values for i in range(1,5)}
+        second = {"2026-01-02":values,"2026-01-03":values}
+        result = rec.combine([first,second], {}, {}, "2026-01-04")
+        self.assertEqual([r[1] for r in result["points"]], [None,"200","200",None])
+        self.assertEqual([r["end"] for r in result["stocks"]["day"]], ["2026-01-03"])
+
     def test_zero_capital_has_no_rate(self):
         data=rec.combine([{'2025-01-01':(D(0),0,0,False),'2025-01-02':(D(0),0,0,False)}],
                          {},{},'2025-01-02')

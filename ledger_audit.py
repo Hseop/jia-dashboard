@@ -55,8 +55,8 @@ def verify_repeats(db, profile):
                        (original[0]["batch"], day, outcome, ledger.now()))
 
 
-def summary(db, profile, rows, baseline):
-    pid, broker = profile["id"], profile["broker"]
+def mark_repeats(db, profile, rows):
+    pid = profile["id"]
     checks = {(r["batch"], r["day"]): r["outcome"] for r in db.execute(
         "SELECT x.* FROM repeat_check x JOIN batch b ON x.batch=b.id WHERE b.profile=?", (pid,))}
     repeated = candidates = 0
@@ -70,6 +70,12 @@ def summary(db, profile, rows, baseline):
         for row in group:
             row["reason"] = "reproduced" if reproduced else "duplicate_candidate"
 
+    return repeated, candidates
+
+
+def summary(db, profile, rows, baseline):
+    pid, broker = profile["id"], profile["broker"]
+    repeated, candidates = mark_repeats(db, profile, rows)
     dates = [r["day"] for r in rows if r["day"] and r["source"] != "toss_pending"
              and (r["source"] == broker or profile["mode"] == "manual")]
     windows = db.execute("""SELECT start,end,status,id FROM batch WHERE profile=? AND source=?
@@ -107,7 +113,9 @@ def summary(db, profile, rows, baseline):
     reasons = []
     if not baseline:
         reasons.append("기초잔고 미입력")
-    if not successful:
+    if profile["mode"] == "manual":
+        reasons.append("수동 계좌 · 명세서 대조 필요" if rows else "수동 계좌 · 원장 명세서 미등록")
+    elif not successful:
         reasons.append("API 동기화 기록 없음")
     if missing or len(coverage) != len(successful):
         reasons.append("수집 구간 확인 필요")

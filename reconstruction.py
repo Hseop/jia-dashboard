@@ -204,7 +204,7 @@ def combine(paths,nav,attested,end):
     while str(day)<=end:
         stamp=str(day)
         rows=[p[stamp] for p in paths if stamp in p]
-        value=sum((r[0] for r in rows),ZERO) if rows and all(r[0] is not None for r in rows) else None
+        value=sum((r[0] for r in rows),ZERO) if paths and len(rows)==len(paths) and all(r[0] is not None for r in rows) else None
         points.append([stamp,str(value) if value is not None else None,nav.get(stamp)])
         gains[stamp]=None
         if prev is not None and value is not None and not any(r[3] for r in rows):
@@ -312,12 +312,14 @@ def manual_path(db,pid,prices,sessions,fx,end):
     if (not holdings and not balances) or db.execute('SELECT 1 FROM manual_trades WHERE profile_id=?',(pid,)).fetchone():
         return {}
     positions=[]
-    starts=[at[:10] for _,_,at in balances]
+    def local_day(at):
+        return str(tp.timestamp(at).date()) if 'T' in at else at
+    starts=[local_day(at) for _,_,at in balances]
     for c,s,q,at in holdings:
         lots=list(db.execute('SELECT deposited,quantity FROM esop_lots WHERE profile_id=? AND symbol=?',(pid,s)))
         if lots and sum(D(n) for _,n in lots)!=D(q):
             return {}
-        lots=lots or [(at[:10],q)]
+        lots=lots or [(local_day(at),q)]
         starts.append(min(d for d,n in lots))
         positions.extend((d,c,s,D(n)) for d,n in lots)
     cash={c:D(v) for c,v,_ in balances}
@@ -475,8 +477,14 @@ def build(app,scope):
             pid=p['id']
             if p['mode']!='api':
                 with closing(app.connect()) as manual:
-                    estimates.append(manual_path(manual,pid,*price_series(history,pid),fx,end))
-                notes.append('수동 계좌는 등록·예탁일부터 수량과 입력 현금 유지, 미입력 현금 0 가정')
+                    currencies = {r[0] for r in manual.execute(
+                        'SELECT currency FROM manual_cash WHERE profile_id=? AND amount IS NOT NULL', (pid,))}
+                    if currencies != {'KRW','USD'}:
+                        estimates.append({})
+                        notes.append('수동 계좌 예수금 미입력으로 추정 순자산 보류')
+                    else:
+                        estimates.append(manual_path(manual,pid,*price_series(history,pid),fx,end))
+                        notes.append('수동 계좌는 등록·예탁일부터 수량과 입력 현금 유지 가정')
                 continue
             rows=events[pid]=list(tp.movements(db,p))
             check,bad=tp.history_check(db,pid,rows)

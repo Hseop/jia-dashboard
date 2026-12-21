@@ -62,6 +62,7 @@ function fixture(n=3,count=7){
       if(['/', '/app.js'].includes(path)){
         return route.fulfill({path:path==='/'?'index.html':'app.js'});
       }
+      if(path==='/jia.svg')return route.fulfill({path:'jia.svg'});
       const key=path.split('/').at(-1);
       const body=req.postDataJSON();
       requests.push([key,body]);
@@ -184,6 +185,18 @@ function fixture(n=3,count=7){
     assert.match(await read('#moneyRows'),/미확인/);
     await choose('성장 투자');assert.match(await read('#overviewTotals'),/미확인/);
     assert.match(await read('#byAccount'),/지난 잔고/);
+    data=fixture(2,1);
+    const manual=data.portfolio.accounts[1].positions[0];
+    Object.assign(manual,{reference_market_value:manual.market_value,market_value:null,balance_status:'needs_confirmation',input_as_of:as_of});
+    data['manual-holdings'].holdings=[manual];
+    data.portfolio.risk.slices=data.portfolio.risk.slices.filter(s=>s.profile!=='demo1');
+    data.portfolio.groups.forEach(g=>g.totals.equity_krw=null);
+    await page.reload();await ready();await choose('연금 저축');
+    assert.match(await read('#manualCount'),/등록 1건/);
+    await click('#reviewHoldings summary');await shot('manual-review');
+    await click('#reviewRows button');assert.equal(await page.inputValue('#holdingForm [name=symbol]'),'005930');
+    await go('positions');assert.match(await read('#holdings'),/등록 6주/);
+    await resize(widths[4]);assert.match(await read('#stockRows'),/등록 6/);
     data=fixture(12,45);await page.reload();await ready();
     for(const dims of widths){
       await resize(dims);
