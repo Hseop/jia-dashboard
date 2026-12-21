@@ -140,7 +140,7 @@ class PortfolioIntegrationTests(unittest.TestCase):
         self.assertEqual(result["accounts"][0]["cash"]["KRW"]["reference_amount"], "100")
         self.assertIsNone(result["accounts"][0]["cash"]["KRW"]["amount"])
 
-    def test_expired_manual_holding_retains_reference_value_outside_total(self):
+    def test_samsung_holding_persists_independently_of_cash_and_confirmation(self):
         profile = self.manual("one", "1111")
         old = "2026-01-01T12:00:00+09:00"
         app.save_manual_holding({"profile_id": profile, "symbol": "AAPL", "currency": "USD", "quantity": "2", "average_price": "100", "as_of": old})
@@ -153,9 +153,29 @@ class PortfolioIntegrationTests(unittest.TestCase):
         with patch.object(app, "add_manual_quotes", side_effect=quote):
             result = app.portfolio_data()
         position = result["positions"][0]
-        self.assertEqual(position["reference_market_value"], "240")
-        self.assertIsNone(position["market_value"])
+        self.assertEqual(position["market_value"], "240")
+        self.assertEqual(position["unrealized_pl"], "40")
+        self.assertEqual(result["accounts"][0]["securities"]["USD"]["observed"], "240")
+        self.assertIsNone(result["accounts"][0]["cash"]["USD"]["amount"])
         self.assertIsNone(result["totals"]["equity_krw"])
+
+    def test_standing_holdings_reprice_without_rewriting_inputs(self):
+        import monitor
+        for broker in ("samsung", "esop"):
+            pid=app.add_profile(dict(label=broker,broker=broker,relation="self",account="1234" if broker=="samsung" else ""))["id"]
+            app.save_manual_holding(dict(profile_id=pid,symbol="ABC",currency="USD" if broker=="samsung" else "KRW",
+                quantity="2",average_price="100",as_of="2020-01-01T12:00:00+09:00"))
+        original=app.all_manual_holdings()
+        for price,fx in [(120,1300),(135,1400)]:
+            def quote(rows,*args):
+                for row in rows:
+                    row.update(last_price=str(price),market_value=str(2*price))
+            with patch.object(app,"add_manual_quotes",side_effect=quote):
+                result=app.portfolio_data()
+            result["totals"]["fx_rate"]=str(fx)
+            self.assertEqual(int(monitor.exposure(result)["stock"]),2*price*(1+fx))
+            self.assertEqual(app.all_manual_holdings(),original)
+            self.assertTrue(all("manual holdings refresh" not in a["missing"] for a in result["accounts"]))
 
     def test_future_manual_cash_time_is_rejected(self):
         from datetime import datetime, timedelta, timezone

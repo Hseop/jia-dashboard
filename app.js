@@ -614,6 +614,10 @@ function drawDividends(){
 }
 txEl('divCurrency').onchange=txEl('divYear').onchange=drawDividends;
 
+function manualLabel(rows){
+  const count=rows.filter(p=>p.source==='manual').length;
+  return count===0?'':count===rows.length?' · 수동':' · 수동 포함';
+}
 function groupPositions(data,id){
   const groups=new Map();
   const byProfile=new Map((data.marks?.rows||[]).map(m=>[[m.profile,m.currency,m.symbol].join(':'),m]));
@@ -735,7 +739,7 @@ function drawTable(){
     first.title=label||r.name;
     const pending=pendingRows(r.rows),only=pending.length===r.rows.length;
     const sub=only?'등록 '+amountText(total(pending.map(p=>p.quantity)),8)+'주':r.partial?(r.rows.every(x=>x.stale)?'지난 잔고 · 제외':'일부 평가 제외'):showPrices?money(r.average):amountText(r.quantity,6)+'주';
-    first.append(mark,name,node('small',sub));
+    first.append(mark,name,node('small',sub+manualLabel(r.rows)));
     if(showPrices){quoteLine(el,first,r,money);return el}
     const value=node('span',r.value==null?'—':won(r.value));
     if(only){
@@ -1508,7 +1512,7 @@ function drawWorkspace(stock,cash,accounts){
     const partial=total([...portfolioCache.risk.slices.filter(s=>s.profile===p.id).map(s=>s.value),
       ...cashAmounts(account?[account]:[],'KRW'),
       ...(portfolioCache.totals.fx_rate&&account?cashAmounts([account],'USD').map(x=>x*portfolioCache.totals.fx_rate):[])]);
-    const state=!account?'조회 실패':account.stale?'지난 잔고':pendingRows(account.positions).length?'등록 '+account.positions.length+'종목':complete==null?'일부':p.mode==='manual'?'수동':'API';
+    const state=!account?'조회 실패':account.stale?'지난 잔고':pendingRows(account.positions).length?'등록 '+account.positions.length+'종목':p.mode==='manual'?'수동':complete==null?'일부':'API';
     const row=node('button','');
     const amount=complete??partial;
     row.append(node('span',p.label+' · '+state),node('strong',amount==null&&account&&pendingRows(account.positions).length?'재확인 필요':won(amount)));
@@ -1519,7 +1523,7 @@ function drawWorkspace(stock,cash,accounts){
   for(const r of leaders){
     const button=node('button',''),name=node('span',r.name),value=node('strong',won(r.value));
     const delta=node('small',signed(r.day));delta.className=tone(r.day);
-    name.append(node('small',r.currency+' · '+amountText(r.quantity,6)+'주'+(r.partial?' · 일부':'')));
+    name.append(node('small',r.currency+' · '+amountText(r.quantity,6)+'주'+manualLabel(r.rows)+(r.partial?' · 일부':'')));
     value.append(delta);
     const mark=node('b',r.name.slice(0,2));mark.setAttribute('aria-hidden','true');mark.className='emblem '+(r.currency==='USD'?'USD':'samsung');
     button.append(mark,name,value);
@@ -1604,11 +1608,11 @@ function desktopStocks(rows,denominator,expanded){
     if(only)tr.cells[5].textContent=one?'참고 '+referenceText(one):'재확인 필요';
     if(label){
       tr.className='detail';
-      first.append(node('strong',label),node('small',r.rows[0].stale?'지난 잔고 · 제외':kst(r.rows[0].input_as_of||r.rows[0].as_of)));
+      first.append(node('strong',label+manualLabel(r.rows)),node('small',r.rows[0].stale?'지난 잔고 · 제외':kst(r.rows[0].input_as_of||r.rows[0].as_of)));
       return tr;
     }
     const b=node('button',r.rows[0].name||r.name);
-    b.append(node('small',r.symbol+' · '+r.currency+(only?' · 수량 재확인':r.partial?' · 일부 평가 제외':'')));
+    b.append(node('small',r.symbol+' · '+r.currency+manualLabel(r.rows)+(only?' · 수량 재확인':r.partial?' · 일부 평가 제외':'')));
     first.append(b);
     const children=r.rows.map(p=>render(groupPositions({...portfolioCache,positions:[p]},'')[0],profileNames[p.profile_id]||'계좌'));
     function expand(open){

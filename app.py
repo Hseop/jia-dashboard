@@ -644,14 +644,18 @@ def portfolio_data():
         if profile["mode"] != "manual": continue
         rows = [row for row in positions if row["profile_id"] == profile["id"]]
         at = received_at()
-        confirmed = profile["id"] in manual_confirmed and recent_manual_input(manual_confirmed[profile["id"]])
-        confirmation_expired = profile["id"] in manual_confirmed and not confirmed
-        stale_holdings = any(not recent_manual_input(row.get("input_as_of")) for row in rows if row.get("input_as_of") and "T" in row["input_as_of"])
+        # Samsung and ESOP quantities are standing instructions, independent of cash freshness.
+        persistent = profile["broker"] in ("samsung", "esop")
+        confirmation = manual_confirmed.get(profile["id"])
+        confirmed = bool(confirmation and (persistent or recent_manual_input(confirmation)))
+        stale_holdings = False
         for row in rows:
             row["as_of"] = at
-            if confirmation_expired or row.get("input_as_of") and "T" in row["input_as_of"] and not recent_manual_input(row["input_as_of"]):
+            stamp = row.get("input_as_of") or ""
+            if not persistent and ((confirmation and not confirmed) or
+                                   ("T" in stamp and not recent_manual_input(stamp))):
+                stale_holdings = True
                 row["reference_market_value"] = row["market_value"]
-                row["review_reason"] = "quantity" if stale_holdings else "confirmation"
                 row["market_value"] = None
                 row["balance_status"] = "needs_confirmation"
             row["unrealized_pl"] = text(amount(row["market_value"]) - amount(row["cost"])) if row.get("market_value") is not None else None
@@ -668,7 +672,7 @@ def portfolio_data():
                           "buying_power": {c: {"amount": None} for c in ("KRW", "USD")},
                           "broker_total": {"KRW": None, "USD": None},
                           "account_reconciliation": {c: _equity_check(None, None, None, c) for c in ("KRW", "USD")},
-                          "missing": ([] if confirmed else ["manual holdings completeness"]) +
+                          "missing": ([] if confirmed or (persistent and rows) else ["manual holdings completeness"]) +
                                      (["manual holdings refresh"] if stale_holdings else []) +
                                      [c + " cash" for c in ("KRW", "USD") if not fresh_cash[c]],
                           "status": "calculated" if confirmed and not stale_holdings and all(fresh_cash.values()) and all(securities[c]["observed"] is not None for c in ("KRW", "USD")) else "partial"})

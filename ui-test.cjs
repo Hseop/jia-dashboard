@@ -187,6 +187,15 @@ function fixture(n=3,count=7){
     assert.match(await read('#byAccount'),/지난 잔고/);
     data=fixture(2,1);
     const manual=data.portfolio.accounts[1].positions[0];
+    manual.input_as_of='2020-01-01T00:00:00Z';
+    await page.reload();await ready();await choose('연금 저축');
+    assert.equal(await page.isVisible('#reviewHoldings'),false);
+    assert.match(await read('#topStocks'),/459,000/);
+    await go('positions');assert.match(await read('#holdings'),/6주 · 수동/);
+    await resize(widths[4]);assert.match(await read('#stockRows'),/KRW · 수동/);
+    await choose('전체 계좌');assert.match(await read('#stockRows'),/수동 포함/);
+    await resize(widths[0]);
+    data.profiles.profiles[1].broker='toss';
     Object.assign(manual,{reference_market_value:manual.market_value,market_value:null,balance_status:'needs_confirmation',input_as_of:as_of});
     data['manual-holdings'].holdings=[manual];
     data.portfolio.risk.slices=data.portfolio.risk.slices.filter(s=>s.profile!=='demo1');
