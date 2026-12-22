@@ -1804,7 +1804,38 @@ function sheetNumber(value){
   const n=String(value??'').trim().replaceAll(',','').replace(/%$/,'').replace('−','-');
   return n&&Number.isFinite(Number(n))?Number(n):null;
 }
-function companyPlot(item,row){
+function epsChange(previous,value){
+  if(previous==null||value==null)return '비교 불가';
+  if(value===previous)return '보합';
+  if(previous<0&&value>0)return '흑자 전환';
+  if(previous>=0&&value<0)return '적자 전환';
+  if(previous<0)return value>previous?'적자 축소':'적자 확대';
+  if(previous===0)return '흑자 전환';
+  const rate=Math.abs((value-previous)/previous*100);
+  return (value>previous?'▲ ':'▼ ')+(rate<0.1?'<0.1':amountText(rate,1))+'%';
+}
+function revisionPlot(panel,revision,scale){
+  const box=node('div',''),head=node('div',''),bar=node('canvas','');
+  box.className='epsRevision';head.className='pair';
+  const label=revision==null?'자료 없음':revision===0?'변동 없음':
+    (revision>0?'▲ 상향 ':'▼ 하향 ')+amountText(Math.abs(revision),2)+'%';
+  const change=node('strong',label);change.className=tone(revision);
+  head.append(node('span','90일 EPS 추정치 수정'),change);
+  box.append(head);
+  if(revision!=null){
+    bar.width=600;bar.height=18;bar.setAttribute('aria-hidden','true');
+    const ctx=bar.getContext('2d'),styles=getComputedStyle(panel);
+    ctx.fillStyle=styles.getPropertyValue(revision>0?'--plus':'--minus').trim();
+    ctx.fillRect(300,0,300*revision/scale,18);
+    ctx.fillStyle=styles.getPropertyValue('--dim').trim();ctx.fillRect(299,0,2,18);
+    box.append(bar);
+    const ticks=node('div','');ticks.className='revisionScale';
+    for(const v of ['−'+scale+'%','0','+'+scale+'%'])ticks.append(node('span',v));
+    box.append(ticks);
+  }
+  return box;
+}
+function companyPlot(item,row,revisionScale){
   const sets=[
     ['EPS 전망',[[4,'FY'],[5,'FY+1'],[6,'FY+2']]],
     ['목표가',[[3,'분석일 주가'],[17,'목표가']]],
@@ -1820,19 +1851,32 @@ function companyPlot(item,row){
     const min=Math.min(0,...values),max=Math.max(0,...values);
     const length=max-min||1;
     plot.replaceChildren();
+    const eps=fields[0][0]===4;
+    plot.classList.toggle('epsPlot',eps);
+    if(eps)plot.append(node('small','회계연도별 EPS · 직전 연도 대비'));
     for(const [j,[i,label]] of fields.entries()){
       const v=values[j],line=node('div',''),bar=node('canvas','');
+      const prior=values[j-1];
+      const direction=prior==null||v==null?'':tone(v-prior);
       line.className='plotLine';
       bar.width=500;bar.height=30;bar.setAttribute('aria-hidden','true');
       const ctx=bar.getContext('2d'),styles=getComputedStyle(panel);
       const base=-min/length*500;
       if(v!=null){
-        ctx.fillStyle=styles.getPropertyValue(v<0?'--minus':j===0?'--dim':'--accent').trim();
+        const color=eps?({up:'--plus',down:'--minus'}[direction]||'--dim'):
+          (v<0?'--minus':j===0?'--dim':'--accent');
+        ctx.fillStyle=styles.getPropertyValue(color).trim();
         ctx.fillRect(base,0,500*v/length,30);
       }
       if(min<0&&max>0){ctx.fillStyle=styles.getPropertyValue('--fg');ctx.fillRect(base-1,0,2,30)}
-      line.append(node('span',label),bar,node('strong',v==null?'—':row[i]));plot.append(line);
+      line.append(node('span',label),bar,node('strong',v==null?'—':row[i]));
+      if(eps){
+        const badge=node('small',j===0?(v==null?'자료 없음':'기준'):epsChange(prior,v));
+        badge.className=direction;line.append(badge);
+      }
+      plot.append(line);
     }
+    if(eps)plot.append(revisionPlot(panel,sheetNumber(row[14]),revisionScale));
   }
   for(const [i,[name]] of sets.entries()){
     const b=node('button',name);b.onclick=()=>show(i);tabs.append(b);
@@ -1854,6 +1898,8 @@ async function loadCompanies(){
       link.href=url;link.hidden=false;
     }
     const [headers,...records]=rows;
+    // Same symmetric scale for every company, even after filtering.
+    const revisionScale=5*Math.ceil(records.reduce((max,r)=>Math.max(max,Math.abs(sheetNumber(r[14])??0)),5)/5);
     const previous=sector.value;
     const categories=[...new Set(records.map(r=>r[2]).filter(Boolean))];
     sector.replaceChildren(new Option('전체 분류',''),...categories.map(c=>new Option(c,c)));
@@ -1871,7 +1917,7 @@ async function loadCompanies(){
         item.ontoggle=()=>{
           if(!item.open)return;
           if(!item.querySelector('.forecast')){
-            companyPlot(item,row);
+            companyPlot(item,row,revisionScale);
             const graph=item.querySelector('.forecast');
             if(graph)heading.after(graph);
           }

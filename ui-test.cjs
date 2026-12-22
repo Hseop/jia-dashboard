@@ -68,7 +68,9 @@ function fixture(n=3,count=7){
       const body=req.postDataJSON();
       requests.push([key,body]);
       if(key==='company')return route.fulfill({json:{rows:[['일자','기업','분류','주가','FY EPS','FY1 EPS','FY2 EPS','','','','','','','','','P/E','선행 P/E','목표가','기대수익','R/R','판단'],
-        ['2025-01-01','테스트기업','기술','500','-2.5','3.8','5.1','','','','','','','','','19.8','14.2','620','24.00%','1.7','관찰']]}});
+        ['2025-01-01','테스트기업','기술','500','4.00','5.00','4.50','','','','','','','','-3.2%','19.8','14.2','620','24.00%','1.7','관찰'],
+        ['2025-01-01','비교기업','기술','500','-4','-2','2','','','','','','','','+7.5%'],
+        ['2025-01-01','자료기업','기술','500','0','0','N.A.']]}});
       if(key==='profiles'&&body)return route.fulfill({json:{mode:'manual',id:'demo1'}});
       if(key==='journal'&&body.action==='save')return route.fulfill({json:{applied:body.profile==='demo1'}});
       if(key==='ledger'){
@@ -122,9 +124,26 @@ function fixture(n=3,count=7){
     assert.equal(await page.locator('#scopes>div').count(),4);
     await shot('account-drawer');await click('#closeDrawer');
     await go('company');await click('#companies summary');await page.waitForSelector('.plotLine');
+    const epsLines=page.locator('#companies>details[open] .plotLine small');
+    assert.deepEqual(await epsLines.allTextContents(),['기준','▲ 25%','▼ 10%']);
+    assert.match(await read('.epsRevision'),/하향 3.2%/);
+    for(const theme of ['light','dark']){
+      const colors=await page.locator('.plotLine').evaluateAll(lines=>lines.map(line=>{
+        const pixel=line.querySelector('canvas').getContext('2d').getImageData(100,10,1,1).data;
+        return 'rgb('+Array.from(pixel.slice(0,3)).join(', ')+')'===getComputedStyle(line.querySelector('small')).color;
+      }));
+      assert.deepEqual(colors,[true,true,true]);
+      await shot(theme+'-eps');await click('#theme');
+    }
     await shot('company-detail');await click('.forecast button:nth-child(2)');
     assert.match(await read('.forecast .plot'),/620/);
     await click('.forecast button:nth-child(3)');assert.match(await read('.forecast .plot'),/14.2/);
+    await page.fill('#companyQuery','비교기업');await click('#companies summary');await page.waitForSelector('.plotLine');
+    assert.deepEqual(await epsLines.allTextContents(),['기준','적자 축소','흑자 전환']);
+    assert.match(await read('.epsRevision'),/상향 7.5%/);
+    await page.fill('#companyQuery','자료기업');await click('#companies summary');await page.waitForSelector('.plotLine');
+    assert.deepEqual(await epsLines.allTextContents(),['기준','보합','비교 불가']);
+    assert.match(await read('.epsRevision'),/자료 없음/);
     await resize(widths[5]);
     await page.fill('#companyQuery','없음');assert.equal(await page.locator('#companies details').count(),0);
     await page.fill('#companyQuery','테스트');await click('#companies summary');

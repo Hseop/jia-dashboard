@@ -582,6 +582,23 @@ body,button,input,select{font-family:-apple-system,BlinkMacSystemFont,"Apple SD 
  #drawer[open]{animation:slideIn .18s ease-out}
  #company:not([hidden]),#positions:not([hidden]),#tx:not([hidden]),#overview:not([hidden]),.forecast .plotLine,#bookCash .pair,#composition[open] #mixPage{animation:arrive .18s ease-out}
 }
+#companies .epsPlot{grid-template-columns:minmax(0,1fr);gap:13px}
+.epsPlot .plotLine{grid-template-columns:40px minmax(30px,1fr) auto 68px;gap:8px}
+.epsPlot .plotLine strong{min-width:42px;max-width:90px;overflow-wrap:anywhere}
+@supports(grid-template-columns:subgrid){
+ #companies .epsPlot{grid-template-columns:40px minmax(30px,1fr) auto 68px;column-gap:8px}
+ .epsPlot>*{grid-column:1/-1}
+ .epsPlot .plotLine{grid-template-columns:subgrid}
+}
+#companies .epsPlot .plotLine small{text-align:right;font-size:12px;font-weight:600}
+#companies .epsPlot .up{color:var(--plus)}
+#companies .epsPlot .down{color:var(--minus)}
+.epsRevision{margin-top:5px;padding-top:14px;border-top:1px solid var(--edge);font-size:13px}
+.epsRevision strong{color:var(--dim)}
+.epsRevision canvas{display:block;width:100%;height:8px;background:var(--soft);border-radius:4px;margin-top:12px}
+.revisionScale{display:grid;grid-template-columns:1fr 1fr 1fr;color:var(--dim);font-size:10px;margin-top:4px}
+.revisionScale span:nth-child(2){text-align:center}
+.revisionScale span:last-child{text-align:right}
 </style></head><body>
 <header>
 <button id="brand" aria-label="JIA 자산 홈"><span>JIA</span></button>
